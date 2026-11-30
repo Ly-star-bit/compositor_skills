@@ -95,11 +95,11 @@ except ImportError as error:
 
 FORMAT = "com.compositor.project"
 FORMAT_VERSION = 11
-# The newest format this skill knows (Compositor 1.6, November 2026): 16-bit PNG layers from version 12, OpenEXR
-# (HDR) layers from 13, shape and GIF layers 14-17, the Filter menu's adjustment kinds 16-19 and 21 (Reduce Noise), a
-# Prism setting in 20. Layers this skill adds are the kinds every version since 9 takes; a project keeps its own
-# version number.
-NEWEST_VERSION = 21
+# The newest format this skill knows (Compositor 1.7.2 to 1.8.1, November 2026): 16-bit PNG layers from version 12,
+# OpenEXR (HDR) layers from 13, shape and GIF layers 14-17, the Filter menu's adjustment kinds 16-19 and 21 (Reduce
+# Noise), a Prism setting in 20, an inside stroke on rectangles and ellipses in 22, layers linked to a movie in 23.
+# Layers this skill adds are the kinds every version since 9 takes; a project keeps its own version number.
+NEWEST_VERSION = 23
 # Where the files a run writes wait until commit: a hidden folder in the package, outside images/ (see Project._stage).
 STAGING = ".retouch"
 MAX_SIDE = 30_000
@@ -2364,6 +2364,20 @@ class Project:
             pool.shutdown(wait=True)
             self._ahead, self._top_up = {}, None
 
+    def _clipped_away(self, record):
+        """Whether the layer is clipped to one under it, in the same folder, that doesn't show: Compositor hides it
+        too, up the whole clipping stack (since 1.6.15; before, it was drawn whole)."""
+        if not record.get("maskSourceID"):
+            return False
+        shows = {}  # the layers under it in its folder, bottom to top: whether each one shows
+        for other in self.layers:
+            if other.get("parentID") == record.get("parentID"):
+                shown = other.get("isVisible", True) and shows.get(other.get("maskSourceID"), True)
+                if other["id"] == record["id"]:
+                    return not shows.get(record["maskSourceID"], True)
+                shows[other["id"]] = shown
+        return False
+
     def _draw(self, canvas, record, by_id, quiet=False, window=None):
         """`record` drawn over `canvas`: the whole document, or the part of it `window` (row and column slices) says."""
         part = window or (slice(None), slice(None))
@@ -2377,7 +2391,7 @@ class Project:
             if folder.get("maskFile") and folder.get("maskEnabled") is not False:
                 masked.append(folder)
             parent = folder.get("parentID")
-        if not visible or opacity <= 0:
+        if not visible or opacity <= 0 or self._clipped_away(record):
             return canvas
         def cover():  # opacity times the folders' masks, read only for a layer that is drawn
             return math.prod((self.adjustment_coverage(folder)[part] for folder in masked), start=opacity)
@@ -3114,6 +3128,40 @@ def filter_layer_problems(blocks):
     return problems
 
 
+SHAPE_STROKE = ("strokeWidth", "strokeRed", "strokeGreen", "strokeBlue")
+
+
+def shape_problems(shape, version):
+    """What Compositor would refuse about a shape's inside stroke (version 22; kept as it is, never written here)."""
+    if not isinstance(shape, dict) or all(shape.get(key) is None for key in SHAPE_STROKE):
+        return []
+    problems = []
+    if version < 22:
+        problems.append(f"a shape's stroke needs format version 22 (the project is {version})")
+    if shape.get("kind") not in ("Rectangle", "Ellipse"):
+        problems.append("only a Rectangle or an Ellipse has a stroke")
+    width, *color = (shape.get(key) for key in SHAPE_STROKE)
+    if not (is_number(width) and 0 < width <= 5000 and all(is_number(value) and 0 <= value <= 1 for value in color)):
+        problems.append("a shape's stroke needs strokeWidth over 0, up to 5000, and strokeRed, strokeGreen and "
+                        "strokeBlue 0-1")
+    return problems
+
+
+def movie_problems(record, version):
+    """What Compositor would refuse about a layer's link to a movie (version 23; kept as it is, never written here;
+    the frame shown is the layer's image). Compositor 1.8 takes it in version 23 alone, the newest it opens."""
+    movie, problems = record["movie"], []
+    if version < 23:
+        problems.append(f"a movie layer needs format version 23 (the project is {version})")
+    if record.get("imageFile") is None or record.get("isGroup") or record.get("gif") is not None:
+        problems.append("a movie layer is a pixel layer with an imageFile, and not a GIF")
+    duration, seconds = (movie.get("duration"), movie.get("seconds")) if isinstance(movie, dict) else (None, None)
+    if not (isinstance(movie, dict) and isinstance(movie.get("bookmark"), str)
+            and is_number(duration) and duration > 0 and is_number(seconds) and 0 <= seconds <= duration):
+        problems.append("a movie needs a bookmark, a duration over 0 and seconds from 0 to the duration")
+    return problems
+
+
 def adjustment_problems(settings):
     problems = []
     if settings.get("kind") not in ADJUSTMENT_KINDS:
@@ -3271,6 +3319,9 @@ def validate_manifest(manifest, images_dir, staged=None):
                 bad(f"{label}: this adjustment needs format version {needed} (the project is {version})")
         if record.get("effects") is not None:
             problems.extend(f"{label}: {problem}" for problem in effect_problems(record["effects"]))
+        problems.extend(f"{label}: {problem}" for problem in shape_problems(record.get("shape"), version))
+        if record.get("movie") is not None:
+            problems.extend(f"{label}: {problem}" for problem in movie_problems(record, version))
 
     for record in layers:
         seen, parent = set(), record.get("parentID")
@@ -3750,7 +3801,7 @@ EYE_SHARPEN = 180  # percent, as the pixel layer's unsharp mask
 def pixel_fallback(project, kind, what):
     version = int(project.manifest.get("version") or 0)
     say(f"[OK] {what} is a pixel layer: the project is format version {version} and {kind} adjustment layers need "
-        f"{KIND_VERSIONS[kind]}. Saving it once in Compositor (1.5.x writes version 20, 1.6 {NEWEST_VERSION}) lets "
+        f"{KIND_VERSIONS[kind]}. Saving it once in Compositor (1.5.x writes version 20, 1.8 {NEWEST_VERSION}) lets "
         f"the next run make a live one")
 
 
@@ -4234,7 +4285,10 @@ def _channel_curves(rgb, red=None, green=None, blue=None):
     return record
 
 
-# Color grades: each a folder of live adjustment layers, (name, settings, what the layer does).
+# Color grades: each a folder of live adjustment layers, (name, settings, what the layer does) and, for a layer that
+# isn't for the whole frame, its mask (LOOK_MASKS). From flash-film on they are the kinds of filter popular in phone
+# apps, made here from scratch: the light follows the people, the skin or leaves' shadows, and they start at
+# FILTER_STRENGTH, where skin keeps its texture and the photo its own light.
 LOOKS = {
     "airy": ("日系清透", [
         ("提亮 · 降低反差 (曲线)", _channel_curves([(0, 22), (64, 86), (128, 152), (192, 212), (255, 250)]),
@@ -4268,31 +4322,227 @@ LOOKS = {
             "reds": 40, "yellows": 60, "greens": 40, "cyans": 60, "blues": 20, "magentas": 80,
             "tint": False, "tintHue": 40, "tintSaturation": 20}), "black and white"),
         ("加强反差 (曲线)", _channel_curves([(0, 0), (64, 52), (192, 210), (255, 255)]), "contrast")]),
+    "flash-film": ("闪光胶片", [
+        ("背景压暗 (曲线)", _channel_curves([(0, 0), (128, 100), (255, 228)]), "flash falls off behind", "background"),
+        ("闪光补光 (曲线)", _channel_curves([(0, 0), (48, 64), (128, 158), (208, 230), (255, 255)]),
+         "flash on the people", "subject"),
+        ("胶片底色 (曲线 · 绿蓝通道)", _channel_curves(
+            [(0, 8), (64, 62), (192, 197), (255, 251)], green=[(0, 4), (128, 130), (255, 254)],
+            blue=[(0, 10), (128, 128), (255, 247)]), "faded, green-blue shade"),
+        ("通透肤色 · 青绿 (色相/饱和度)", hue_saturation("Yellows", {
+            "Master": (0, -5, 0), "Reds": (0, -6, 3), "Yellows": (0, -18, 6), "Greens": (12, -12, 0), "Blues": (-12, -5, 0)}),
+         "clear skin, blues towards cyan")]),
+    "flash-ccd": ("闪光直出", [
+        ("背景压暗 (曲线)", _channel_curves([(0, 0), (128, 94), (255, 222)]), "flash falls off behind", "background"),
+        ("闪光补光 (曲线)", _channel_curves([(0, 0), (48, 64), (128, 164), (208, 234), (255, 255)]),
+         "flash on the people", "subject"),
+        ("干净反差 (曲线)", _channel_curves([(0, 0), (64, 56), (192, 200), (255, 255)]), "crisp contrast"),
+        ("冷白底色 (色彩平衡)", _balance(shadows=(-6, 3, 3), midtones=(-1, 0, 2), highlights=(-2, 0, 3)), "clean, cool whites"),
+        ("去黄 · 蓝偏青 (色相/饱和度)", hue_saturation("Yellows", {
+            "Master": (0, 4, 0), "Yellows": (0, -22, 8), "Blues": (-10, -10, 0)}), "less yellow, no violet in the blues")]),
+    "soft-cine": ("柔光电影", [
+        ("背景略暗 (曲线)", _channel_curves([(0, 0), (128, 114), (255, 240)]), "depth behind", "background"),
+        ("人物略亮 (曲线)", _channel_curves([(0, 0), (128, 138), (255, 255)]), "a little light on the people", "subject"),
+        ("柔和反差 (曲线)", _channel_curves([(0, 18), (64, 70), (128, 130), (192, 190), (255, 240)]), "soft contrast"),
+        ("暖光青影 (色彩平衡)", _balance(shadows=(-8, 3, 4), highlights=(6, 0, -8)), "warm light, cool shade"),
+        ("低饱和 (色相/饱和度)", hue_saturation("Master", {"Master": (0, -12, 0), "Greens": (0, -12, 0)}), "quieter color")]),
+    "gloss": ("水光光泽", [
+        ("柔和补光 (曲线)", _channel_curves([(0, 0), (64, 69), (128, 137), (255, 255)]), "gentle light on the people", "subject"),
+        ("水光 · 皮肤受光处 (曲线)", _channel_curves([(0, 0), (96, 104), (160, 180), (224, 240), (255, 255)]),
+         "a sheen where the skin catches the light", "sheen"),
+        ("透亮肤色 (色相/饱和度)", hue_saturation("Yellows", {"Yellows": (0, -8, 3)}), "clear skin")]),
+    "dapple": ("树荫光影", [
+        ("叶影 (曲线 · 偏冷)", _channel_curves([(0, 0), (128, 84), (255, 196)], red=[(0, 0), (128, 124), (255, 252)],
+                                         blue=[(0, 2), (128, 133), (255, 255)]), "leaves' shadows", "shade"),
+        ("光斑 (曲线 · 偏暖)", _channel_curves([(0, 0), (128, 148), (255, 255)], red=[(0, 0), (128, 134), (255, 255)],
+                                         blue=[(0, 0), (128, 119), (255, 244)]), "sunlight between them", "sun")]),
+    "red-light": ("红光", [
+        ("压暗 (曲线)", _channel_curves([(0, 0), (128, 108), (255, 238)]), "a darker room"),
+        ("去掉原来的颜色 · 蓝绿变暗 (黑白)", adjustment("Black & White", blackWhiteSettings={
+            "reds": 60, "yellows": 60, "greens": 25, "cyans": 15, "blues": 5, "magentas": 60,
+            "tint": False, "tintHue": 40, "tintSaturation": 20}),
+         "red light has no other colors: blue cloth turns dark"),
+        ("红光 (曲线 · 三通道)", _channel_curves([(0, 0), (255, 255)], red=[(0, 10), (128, 176), (255, 255)],
+                                          green=[(0, 0), (128, 40), (255, 138)], blue=[(0, 0), (128, 34), (255, 116)]),
+         "lit red")]),
+    "grapefruit": ("西柚", [
+        ("明亮通透 (曲线)", _channel_curves([(0, 14), (64, 84), (128, 152), (192, 212), (255, 252)]), "bright and airy"),
+        ("粉橘 (色彩平衡)", _balance(midtones=(6, -4, 0), highlights=(4, -2, -2)), "a pink-orange cast"),
+        ("粉嫩肤色 · 清新绿 (色相/饱和度)", hue_saturation("Reds", {
+            "Reds": (-3, -4, 5), "Yellows": (-6, -14, 6), "Greens": (14, -12, 5)}), "rosy skin, fresh greens")]),
 }
+FILTER_STRENGTH = 0.65
+LOOK_STRENGTH = dict.fromkeys(("flash-film", "flash-ccd", "soft-cine", "gloss", "dapple", "grapefruit"), FILTER_STRENGTH)
+LOOK_STRENGTH["red-light"] = 0.8  # under that, the photo's own colors show through the red
+
+
+def _ease(values, low, high):
+    """0 at `low` and under, 1 at `high` and over, smooth between."""
+    t = np.clip((values - low) / max(1e-6, high - low), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _centered(project, reach):
+    """A soft round light, 1 around the largest face (else the middle of the frame) to 0 at `reach` half-diagonals."""
+    faces = project.faces()
+    cx, cy = project.width / 2, project.height / 2
+    if faces:
+        x, y, w, h = max(faces, key=lambda face: face[2])
+        cx, cy = x + w / 2, y + h / 2
+    rows, columns = np.mgrid[0:project.height, 0:project.width].astype(np.float32)
+    distance = np.hypot(columns - cx, rows - cy) / (math.hypot(project.width, project.height) / 2)
+    return 1 - _ease(distance, 0.15, reach)
+
+
+NOBODY = 0.01  # people covering less of the frame than this are nobody to light: an empty scene's matte isn't quite black
+NO_PEOPLE = "没认出人，按中间亮、四周暗"
+
+
+def _people(project):
+    people = project.people()
+    return people if people is not None and float((people > 0.5).mean()) >= NOBODY else None
+
+
+def subject_light(project):
+    """Where a flash lands: on the people; with nobody found, around the middle of the frame."""
+    people = _people(project)
+    if people is None:
+        return _centered(project, 1.0), NO_PEOPLE
+    return people, "人物蒙版可擦改"
+
+
+def background_shade(project):
+    """Where a flash doesn't reach: behind the people, more the further away from them."""
+    people = _people(project)
+    if people is None:
+        return 1 - _centered(project, 1.0), NO_PEOPLE
+    return (1 - people) * (1 - 0.5 * _centered(project, 0.9)), "背景蒙版可擦改"
+
+
+def skin_sheen(project):
+    """Where the skin already catches the light (cheekbones, the bridge of the nose, the forehead), by its broad
+    brightness and not its texture, easing off where it is nearly white; black without a face or skin (without a face,
+    anything skin-colored, a wall say, would count as skin)."""
+    skin = project.skin()[0] if project.faces() else np.zeros((project.height, project.width), np.uint8)
+    core = skin > 128
+    if core.sum() < 100:
+        warn("no face or skin found: the sheen's mask is black, paint it in white where the skin should shine", once=True)
+        return np.zeros(skin.shape, np.float32), "没认出皮肤 · 黑蒙版涂白"
+    weight = skin.astype(np.float32) / 255
+    light = luma(project.base_rgb().astype(np.float32) / 255)
+    width = project.face_width()
+    broad = masked_blur(light, weight, max(1.0, width * 0.03))
+    low, high = np.percentile(broad[core], (45, 99))
+    sheen = _ease(broad, low, max(high, low + 0.08)) * (1 - _ease(broad, 0.86, 0.97)) * weight
+    return cv2.GaussianBlur(sheen, (0, 0), max(1.0, width * 0.022)), "受光处蒙版可擦改"
+
+
+def leaf_shadows(width, height, seed):
+    """The shadows of leafy branches reaching in from a top corner (0-1): leaves in two depths, the further the
+    softer, worked out small, as they are soft."""
+    scale = min(1.0, 1400.0 / max(width, height))
+    w, h = max(1, round(width * scale)), max(1, round(height * scale))
+    short, rng = min(w, h), np.random.default_rng(seed)
+    side = rng.choice((-1, 1))
+    lit = np.ones((h, w), np.float32)
+    for count, length, blur, depth in ((5, 0.17, 0.016, 0.4), (7, 0.115, 0.0045, 0.85)):
+        layer = np.zeros((h, w), np.uint8)
+        for branch in range(count):
+            # From above the corner the branches fan out over the frame, each bending as it goes.
+            angle = math.radians(5 + 82 * (branch + rng.uniform(0.15, 0.85)) / count)
+            bend, reach = rng.uniform(0.25, 0.8) * rng.choice((-1, 1)), math.hypot(w, h) * rng.uniform(0.8, 1.15)
+            x, y = (-0.05 * w if side < 0 else 1.05 * w), -0.05 * h
+            steps = max(2, int(reach / (length * short * 0.5)))
+            for step in range(steps):
+                angle_here = angle + bend * (step / steps - 0.4) + rng.normal(0, 0.08)
+                dx, dy = -side * math.cos(angle_here), math.sin(angle_here)
+                before = (int(x), int(y))
+                x, y = x + dx * reach / steps, y + dy * reach / steps
+                if step < 0.15 * steps:  # bare near the corner, where they all meet
+                    continue
+                cv2.line(layer, before, (int(x), int(y)), 150, max(1, int(short * 0.003)))
+                if rng.random() < 0.2:  # a gap for the sun
+                    continue
+                for leaf in range(rng.integers(2, 5)):  # a cluster, its leaves turned to both sides
+                    size = length * short * rng.uniform(0.5, 1.1)
+                    turn = math.atan2(dy, dx) + (1 if leaf % 2 else -1) * rng.uniform(0.1, 1.3)
+                    along = np.linspace(0, 1, 14)
+                    half = size * rng.uniform(0.15, 0.23) * np.sin(np.pi * along ** 0.8)  # widest near the stem, then a point
+                    outline = np.vstack([np.c_[along * size, half], np.c_[along * size, -half][::-1]])
+                    cos, sin = math.cos(turn), math.sin(turn)
+                    _fill(layer, outline @ np.array([[cos, sin], [-sin, cos]]) + (x, y))
+        soft = cv2.GaussianBlur(layer.astype(np.float32) / 255, (0, 0), max(0.8, short * blur))
+        lit *= 1 - depth * soft
+    return cv2.resize(1 - lit, (width, height), interpolation=cv2.INTER_LINEAR)
+
+
+def _leaves(project):
+    """The project's leaf shadows, lighter on faces and hardly there on eyes and lips."""
+    if getattr(project, "_leaf_shadows", None) is None:
+        shape = (project.height, project.width)
+        seed = uuid.UUID(project.manifest["documentID"]).int % 2 ** 32
+        shade, faces = leaf_shadows(project.width, project.height, seed), project.faces()
+        if faces:
+            width = project.face_width()
+            near = np.zeros(shape, np.uint8)
+            for x, y, w, h in faces:
+                cv2.ellipse(near, (int(x + w / 2), int(y + h / 2)), (int(w * 0.55), int(h * 0.65)), 0, 0, 360, 255, -1)
+            face = cv2.GaussianBlur(near, (0, 0), max(1.0, width * 0.08)).astype(np.float32) / 255
+            features = feature_mask(shape, faces, ("eyes", "mouth"))
+            features = cv2.GaussianBlur(features, (0, 0), max(1.0, width * 0.04)).astype(np.float32) / 255
+            shade = shade * (1 - 0.35 * face) * (1 - 0.8 * features)
+        project._leaf_shadows = shade
+    return project._leaf_shadows
+
+
+def leaf_shade(project):
+    return _leaves(project), "叶影蒙版可擦改，已避开眼睛和嘴"
+
+
+def leaf_sun(project):
+    """Between the leaves, easing off where the photo is nearly white."""
+    light = cv2.GaussianBlur(luma(project.base_rgb().astype(np.float32) / 255), (0, 0), 2)
+    return (1 - _leaves(project)) ** 2 * (1 - _ease(light, 0.8, 0.97)), "光斑蒙版可擦改"
+
+
+LOOK_MASKS = {"subject": subject_light, "background": background_shade, "sheen": skin_sheen,
+              "shade": leaf_shade, "sun": leaf_sun}
+
+
 def module_look(project, args):
     label, layers = LOOKS[args.look]
     if existing(project, f"{LOOK_PREFIX} 调色 · {label}"):
         say(f"[SKIP] --look {args.look}: the project has this grade; its folder's opacity sets the strength")
         return
     folder = project.folder(f"{LOOK_PREFIX} 调色 · {label} (文件夹不透明度调强弱 · 双击各层微调)")
-    folder["opacity"] = round(min(1.0, args.strength), 2)
-    children = [project.adjustment_layer(name, settings, parent=folder) for name, settings, _ in layers]
+    folder["opacity"] = round(min(1.0, args.strength * LOOK_STRENGTH.get(args.look, 1.0)), 2)
+    children, masks = [], []
+    for name, settings, _, *kind in layers:
+        mask = None
+        if kind:
+            mask, how = LOOK_MASKS[kind[0]](project)
+            mask, name = to8(mask), f"{name} · {how}"
+        masks.append(mask)
+        children.append(project.adjustment_layer(name, settings, parent=folder,
+                                                 mask=None if mask is None else Image.fromarray(mask)))
     project.put("look", [folder] + children)
     if args.no_checks:
         return
     # look.jpg: the frame just under the grade, and with it, graded at the size the check image shows (its layers
-    # color each pixel alone and have no masks, so grading the small frame is the small graded frame: a full-size
-    # grade only to shrink it took over a second).
+    # color each pixel alone and their masks are soft, so grading the small frame through small masks is the small
+    # graded frame, near enough: a full-size grade only to shrink it took over a second).
     order = [record for record, _ in render_order(project.layers) if not record.get("isGroup")]
     below = order[order.index(children[0]) - 1]
     fit = min(1.0, CHECK_PAIR_HEIGHT / project.height, CHECK_PAIR_WIDTH / project.width)
     size = (max(1, round(project.width * fit)), max(1, round(project.height * fit)))
     before = cv2.resize(project.composite_through(below), size, interpolation=cv2.INTER_AREA)
     after = before
-    for child in children:
+    for child, mask in zip(children, masks):
         graded = adjusted(after, child["adjustment"])
         if graded is not None:
             coverage = np.full(after.shape[:2], child.get("opacity", 1) * folder["opacity"], np.float32)
+            if mask is not None:
+                coverage *= cv2.resize(mask, size, interpolation=cv2.INTER_AREA).astype(np.float32) / 255
             after = blend(after, graded, coverage, child.get("blendMode", "Normal"))
     project.look_check = (to8(before), to8(after))
 

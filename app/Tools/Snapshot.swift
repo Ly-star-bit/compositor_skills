@@ -115,6 +115,8 @@ enum Snapshot {
             found.settings.smoothingMask = .manual
             found.settings.look = .film
             shoot(FloatingPicker(studio: found).background(Color(white: 0.85)), size: picker, to: out.appendingPathComponent("9b-picker.png"))
+            shoot(FloatingPicker(studio: found, height: 1500).background(Color(white: 0.85)), size: NSSize(width: picker.width, height: 1500),
+                  to: out.appendingPathComponent("9f-picker-all.png"))  // tall, so all that scrolls shows
             shoot(FloatingPicker(studio: running).background(Color(white: 0.15)), size: picker, dark: true,
                   to: out.appendingPathComponent("9c-picker-running-dark.png"))
             shoot(FloatingPicker(studio: done).background(Color(white: 0.85)), size: picker, to: out.appendingPathComponent("9d-picker-done.png"))

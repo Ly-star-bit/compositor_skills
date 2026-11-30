@@ -1,6 +1,6 @@
-# Compositor `.comp` 格式速查（写 format version 11 到 19，读到 21）
+# Compositor `.comp` 格式速查（写 format version 11 到 19，读到 23）
 
-依据 [robbietilton/Compositor](https://github.com/robbietilton/Compositor) 的 `docs/writing-comp-files.md`、`docs/project-format.md` 和 `Compositor/IO/ProjectStore.swift`（MIT，commit `22c7b8d5`，2026-10-08；版本 14–20 的规则和重载机制按 2026-10-26 的 `6d49a239`，版本 21 按 v1.6.2 的 `0bc0a8a`（2026-11-03），见文末）；图层效果一节依据 `Compositor/Document/LayerEffects.swift` 和 `Compositor/IO/ImageExporter.swift`（commit `b4bfdea8`，2026-10-09）；16 位和 HDR 图层（版本 12、13）依据 commit `e8c9e29`（2026-10-12，Compositor 1.5.1）。下面的 JSON 形状由 Compositor 自己的 Swift `Codable` 类型编码得到。
+依据 [robbietilton/Compositor](https://github.com/robbietilton/Compositor) 的 `docs/writing-comp-files.md`、`docs/project-format.md` 和 `Compositor/IO/ProjectStore.swift`（MIT，commit `22c7b8d5`，2026-10-08；版本 14–20 的规则和重载机制按 2026-10-26 的 `6d49a239`，版本 21 按 v1.6.2 的 `0bc0a8a`（2026-11-03），版本 22、23 按 v1.8.1 的 `12df222`（2026-11-28），见文末）；图层效果一节依据 `Compositor/Document/LayerEffects.swift` 和 `Compositor/IO/ImageExporter.swift`（commit `b4bfdea8`，2026-10-09）；16 位和 HDR 图层（版本 12、13）依据 commit `e8c9e29`（2026-10-12，Compositor 1.5.1）。下面的 JSON 形状由 Compositor 自己的 Swift `Codable` 类型编码得到。
 
 > **Compositor 遇到任何一处不合规就静默拒绝整个工程**：画布保持原样，没有任何提示。手改后先运行 `retouch_builder.py --comp X.comp --check`。
 
@@ -194,8 +194,17 @@ Compositor 给打开的工程算一个指纹：`manifest.json` 的字节，加�
 
 ## 版本 14–20（Compositor 1.5.x，2026-10）
 
-都是增量，本 skill 写的图层形状不变：14 形状层圆角平滑、15 线条样式、16 `Progressive Blur`/`Bloom / Glow`/`RGB Split` 调整层和 `filterLayerSettings`、17 GIF 层（`gif` 对象）、18 `Vignette`/`Lens Effects`/`Tonal Contrast`、19 `Sharpen`、20 `lens.prismFringe`。读取已有工程时保持它的版本号：版本 18/19 起骨相、眼神光写成 Tonal Contrast / Sharpen 调整层，否则写像素层。新建工程的版本跟着内容走：含骨相 18、含眼神光 19，否则 11（16 位照片 12）；`--8bit` 固定 11。Compositor 1.5.x 每次保存都写 20，1.6 起写 21。
+都是增量，本 skill 写的图层形状不变：14 形状层圆角平滑、15 线条样式、16 `Progressive Blur`/`Bloom / Glow`/`RGB Split` 调整层和 `filterLayerSettings`、17 GIF 层（`gif` 对象）、18 `Vignette`/`Lens Effects`/`Tonal Contrast`、19 `Sharpen`、20 `lens.prismFringe`。读取已有工程时保持它的版本号：版本 18/19 起骨相、眼神光写成 Tonal Contrast / Sharpen 调整层，否则写像素层。新建工程的版本跟着内容走：含骨相 18、含眼神光 19，否则 11（16 位照片 12）；`--8bit` 固定 11。Compositor 1.5.x 每次保存都写 20，1.6 写 21，1.6.12 起写 22，1.7.2 起写 23。
 
 ## 版本 21（Compositor 1.6，2026-11）
 
 新增 `Reduce Noise`（减少杂色）调整层，设置在 `filterLayerSettings.reduceNoise`：`strength`、`details`、`color`，都是 0–100。版本 1–20 的工程里出现它，Compositor 整个拒绝。本 skill 不写这种层，只在已有工程里认出、检查范围、原样保留；计算新图层和 `--render` 时不重现它（降噪是非局部均值，没有移植），会提示。
+
+## 版本 22、23（Compositor 1.6.12 到 1.8.1，2026-11）
+
+本 skill 写的图层形状不变，这两样都不写，只在已有工程里检查、原样保留：
+
+- **22：形状的内描边。** `shape` 里的 `strokeWidth`（文档像素，大于 0，最大 5000）和 `strokeRed`、`strokeGreen`、`strokeBlue`（0–1），四个要么都写、要么都不写；只有 `Rectangle`、`Ellipse` 能有，`Line` 不能。版本 1–21 的工程里出现它们，Compositor 整个拒绝。
+- **23：视频图层。** 图层的 `movie` 有三个必填字段：`bookmark`（原视频的只读书签，base64）、`duration`（大于 0）、`seconds`（播放位置，0 到 `duration`）。图层必须有 `imageFile`（当前那一帧），不能是文件夹，也不能带 `gif`。Compositor 1.7.2 到 1.8.1 只在版本**正好是 23** 的工程里接受它。
+- 1.6.2 到 1.8.1 之间，调整层、变换、图层效果、蒙版、文件夹的校验规则没有别的变化。
+- **显示规则变了（1.6.15 起）**：剪贴（`maskSourceID`）到同一文件夹里位于它下方、且没有显示出来的图层时，这一层也不显示，一层接一层往上传；以前会整层画出来。和格式版本无关，脚本的合成和 `--render` 按新规则。

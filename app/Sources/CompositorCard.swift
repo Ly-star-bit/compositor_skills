@@ -194,7 +194,7 @@ struct AccessNote: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "lock.open").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 18)
-            Text("认出它靠的是 Compositor 打开着的文件。允许读取它的窗口后，才能跟着标签页切换，精修前也才能替你保存")
+            Text("认出它靠的是 Compositor 打开着的文件。允许读取它的窗口后，才能跟着标签页切换；精修前替你保存，也要允许读取，或者在 Compositor 里打开 MCP")
                 .font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Button("允许读取") { link.requestAccess() }.buttonStyle(.glass).controlSize(.mini)
         }
@@ -257,7 +257,7 @@ struct AutoSaveToggle: View {
         Toggle(isOn: $studio.autoSave) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("精修前先替你在 Compositor 里保存").font(.system(size: 11.5, weight: .medium))
-                Text("按一下它的「存储」，不用自己记着 ⌘S").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text("不用自己记着 ⌘S；打开它的 MCP（1.8 起）更稳").font(.system(size: 10)).foregroundStyle(.secondary)
             }
         }
         .toggleStyle(.switch).controlSize(.mini)

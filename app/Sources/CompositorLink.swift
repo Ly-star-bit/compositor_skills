@@ -30,7 +30,7 @@ import Observation
     private(set) var front: Front = .notRunning
     private(set) var recent: [URL] = []   // projects it opened lately, newest first, those still on disk
     /// Whether this app may read Compositor's windows. A project can be found without that (see `front(...)`), so
-    /// `front` may show one while this is false; then switching tabs isn't followed and nothing can be saved there.
+    /// `front` may show one while this is false; then switching tabs isn't followed, and saving there needs its MCP.
     private(set) var trusted = true
     /// Keep looking while this app isn't in front too (the floating ball sits over Compositor all the while).
     @ObservationIgnored var pollAlways = false
@@ -40,6 +40,9 @@ import Observation
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var recentStamp: Date?
+    @ObservationIgnored private var mcp: CompositorMCP?      // while it saves through Compositor's MCP
+    @ObservationIgnored private var saveUnsettled = false    // its MCP never said how the last save asked for went
+    @ObservationIgnored private var givenSave: SaveOutcome?  // tests: what saving comes to
 
     /// `watch`: follow Compositor as it launches, quits and changes projects (off for tests and snapshots).
     init(watch: Bool = true) {
@@ -61,10 +64,11 @@ import Observation
     }
 
     /// For snapshots and tests: a given state, nothing read from the system.
-    init(front: Front, recent: [URL], trusted: Bool = true) {
+    init(front: Front, recent: [URL], trusted: Bool = true, save: SaveOutcome? = nil) {
         self.front = front
         self.recent = recent
         self.trusted = trusted
+        givenSave = save
     }
 
     var currentProject: URL? {
@@ -128,23 +132,81 @@ import Observation
 
     /// How saving Compositor's front project went (see `saveFront`).
     enum SaveOutcome: Equatable {
-        case saved            // pressed, and the package was written
+        case saved            // asked for, and the package was written
+        case unchanged        // Compositor says there is nothing to save (its MCP)
         case nothingToSave    // pressed, but nothing was written in the time a save takes: taken as nothing to save
-        case otherProject     // Compositor's front window holds another project by now, so nothing was pressed
+        case otherProject     // Compositor's front window holds another project by now, so nothing was saved
+        case sameName         // saved, but another project of the same name, not this one (its MCP)
         case noMenu           // File › Save wasn't found in its menus
         case unreadable       // Compositor didn't answer (busy reloading, say), even on a second try
         case noAccess         // Compositor's windows can't be read (no permission, or not running)
+        case unanswered       // its MCP was asked and gave no answer: a save may still be under way
+        case notSaved(String) // its MCP couldn't save, with unsaved work there, for this reason
+
+        /// Why the retouch must not go on, or nil when it can. Written now, its layers could meet a save still under
+        /// way, or unsaved work in Compositor, which then asks to choose between the two.
+        var stop: String? {
+            switch self {
+            case .unanswered: "Compositor 没有确认保存完成，这次没有改动工程。等它存完，或处理完它弹出的提示，再点一次"
+            case .notSaved(let reason): "Compositor 没能保存，这次没有改动工程：\(reason)。处理好再点一次"
+            default: nil
+            }
+        }
     }
 
-    /// Saves the project Compositor is editing, as ⌘S there would, so a retouch works from what is on screen and
-    /// Compositor has no unsaved changes to weigh against the layers coming in. File › Save is found by its
-    /// shortcut in Compositor's menu bar and pressed, only if the front window still shows `project` (it may have
-    /// switched since the click); then the project's package is watched, for as long as a save of its size can
-    /// take, until the manifest is rewritten and the package has gone quiet. The caller goes on whatever the
-    /// outcome, with a line for the log; the script refuses to overwrite a save that lands later anyway.
+    /// Saves the project Compositor is editing, so a retouch works from what is on screen and Compositor has no
+    /// unsaved changes to weigh against the layers coming in: through its MCP (CompositorMCP) when it has one, its
+    /// window is on screen and the user allows it, else by pressing File › Save (pressSave). The caller goes on
+    /// unless the outcome says to `stop`, with a line for the log.
     func saveFront(_ project: URL) async -> SaveOutcome {
-        guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: Compositor.bundleIdentifier).first?.processIdentifier,
-              AXIsProcessTrusted() else { return .noAccess }
+        if let givenSave { return givenSave }
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: Compositor.bundleIdentifier).first else {
+            return .noAccess
+        }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        guard let server = CompositorMCP.server(in: app.bundleURL), Self.showsWindow(of: app.processIdentifier, among: windows) else {
+            return await pressSave(project, pid: app.processIdentifier)
+        }
+        let mcp = CompositorMCP(server: server, app: app.bundleURL)
+        self.mcp = mcp
+        let answer = await mcp.save(project)
+        self.mcp = nil
+        switch answer {
+        case .outcome(let outcome):
+            saveUnsettled = outcome == .unanswered
+            return outcome
+        // Nothing was asked to be saved this time, so File › Save can't get in a save's way, unless the last one
+        // asked for may still be under way.
+        case .silent where mcp.cancelled || saveUnsettled: return .unanswered
+        case .silent, .unavailable: return await pressSave(project, pid: app.processIdentifier)
+        case .unfinished:
+            let pressed = await pressSave(project, pid: app.processIdentifier)
+            return pressed == .saved ? .saved : .notSaved("里面有操作还没做完（比如变换、文字或滤镜面板）")
+        }
+    }
+
+    /// Stops waiting for Compositor's MCP (the user pressed stop).
+    func cancelSave() { mcp?.cancel() }
+
+    /// Whether one of a process's ordinary windows, big enough for an editor, is on screen, from the window server's
+    /// list (which needs no permission for this). A Compositor with none (closed, minimized, hidden or on another
+    /// desktop) isn't asked through MCP: the request could bring its window up.
+    nonisolated static func showsWindow(of pid: pid_t, among windows: [[String: Any]]) -> Bool {
+        windows.contains { window in
+            let bounds = window[kCGWindowBounds as String] as? [String: Any]
+            return (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+                && (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
+                && (bounds?["Width"] as? NSNumber)?.doubleValue ?? 0 >= 400
+                && (bounds?["Height"] as? NSNumber)?.doubleValue ?? 0 >= 300
+        }
+    }
+
+    /// Saves as ⌘S would. File › Save is found by its shortcut in Compositor's menu bar and pressed, only if the
+    /// front window still shows `project` (it may have switched since the click); then the project's package is
+    /// watched, for as long as a save of its size can take, until the manifest is rewritten and the package has gone
+    /// quiet. The script refuses to overwrite a save that lands later anyway.
+    private func pressSave(_ project: URL, pid: pid_t) async -> SaveOutcome {
+        guard AXIsProcessTrusted() else { return .noAccess }
         let manifest = project.appendingPathComponent("manifest.json")
         let before = Self.modificationDate(manifest)
         let recent = self.recent
@@ -181,12 +243,12 @@ import Observation
         return .nothingToSave
     }
 
-    nonisolated private static func modificationDate(_ url: URL) -> Date? {
+    nonisolated static func modificationDate(_ url: URL) -> Date? {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
     /// The size of a project's images, for how long its save may take.
-    nonisolated private static func packageBytes(_ project: URL) -> Int {
+    nonisolated static func packageBytes(_ project: URL) -> Int {
         let files = (try? FileManager.default.contentsOfDirectory(at: project.appendingPathComponent("images"),
                                                                   includingPropertiesForKeys: [.fileSizeKey])) ?? []
         return files.compactMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }.reduce(0, +)

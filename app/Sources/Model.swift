@@ -161,7 +161,12 @@ enum SkinTexture: String, CaseIterable, Identifiable {
 
 enum Look: String, CaseIterable, Identifiable {
     case none, airy, film, coolFair = "cool-fair", creamy, hk, bw
+    case flashFilm = "flash-film", flashCCD = "flash-ccd", softCine = "soft-cine", gloss, dapple
+    case redLight = "red-light", grapefruit
     var id: String { rawValue }
+    /// The grades, and the kinds of filter popular in phone apps (LOOK_STRENGTH in retouch_builder.py).
+    static let grades: [Look] = [.none, .airy, .film, .coolFair, .creamy, .hk, .bw]
+    static let filters: [Look] = [.flashFilm, .flashCCD, .softCine, .gloss, .dapple, .redLight, .grapefruit]
     var title: String {
         switch self {
         case .none: "不调色"
@@ -171,6 +176,13 @@ enum Look: String, CaseIterable, Identifiable {
         case .creamy: "奶油肌"
         case .hk: "港风"
         case .bw: "黑白"
+        case .flashFilm: "闪光胶片"
+        case .flashCCD: "闪光直出"
+        case .softCine: "柔光电影"
+        case .gloss: "水光光泽"
+        case .dapple: "树荫光影"
+        case .redLight: "红光"
+        case .grapefruit: "西柚"
         }
     }
     /// Two colors that suggest the grade, for its swatch (sRGB 0-1).
@@ -183,6 +195,13 @@ enum Look: String, CaseIterable, Identifiable {
         case .creamy: [(1.00, 0.93, 0.82), (0.93, 0.78, 0.66)]
         case .hk: [(0.90, 0.30, 0.24), (0.12, 0.42, 0.40)]
         case .bw: [(0.95, 0.95, 0.95), (0.15, 0.15, 0.15)]
+        case .flashFilm: [(0.97, 0.97, 0.90), (0.30, 0.44, 0.40)]
+        case .flashCCD: [(0.98, 0.99, 1.00), (0.22, 0.32, 0.40)]
+        case .softCine: [(0.88, 0.80, 0.70), (0.36, 0.46, 0.46)]
+        case .gloss: [(1.00, 0.97, 0.93), (0.94, 0.75, 0.64)]
+        case .dapple: [(0.99, 0.92, 0.66), (0.28, 0.42, 0.27)]
+        case .redLight: [(0.93, 0.20, 0.14), (0.28, 0.03, 0.04)]
+        case .grapefruit: [(1.00, 0.82, 0.70), (0.97, 0.54, 0.46)]
         }
     }
 }

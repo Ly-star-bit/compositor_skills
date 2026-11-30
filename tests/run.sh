@@ -128,6 +128,18 @@ m["layers"].insert(1, layer); m["version"] = int(sys.argv[2])
 json.dump(m, open(path, "w"), ensure_ascii=False)
 EOF
 }
+extras() {  # extras <project> <version> <JSON>: the photo's layer given these fields too (a shape's, a movie's)
+    "$PY" - "$@" <<'EOF'
+import json, sys
+path = sys.argv[1] + "/manifest.json"; m = json.load(open(path))
+m["layers"][0].update(json.loads(sys.argv[3])); m["version"] = int(sys.argv[2])
+json.dump(m, open(path, "w"), ensure_ascii=False)
+EOF
+}
+refused() {  # refused <label> <project>: the validator and --check both refuse it
+    "$VALIDATE" "$2" > /dev/null; want 1 $? "$1 fails"
+    build --comp "$2" --check > /dev/null 2>&1; want 1 $? "...and --check refuses it too"
+}
 has() {  # has <label> <command...>: BAD unless the command prints something
     local label=$1; shift
     if [ -n "$("$@" 2>/dev/null)" ]; then echo "  ok: $label"; else echo "  BAD: $label"; fi
@@ -923,13 +935,67 @@ suite_render() {  # adjustment layers as Compositor computes them, color grades 
     [ "$(grep -c WARN render.log)" = 0 ] && echo "  ok: everything in it reproduced" || { echo "  BAD: render warnings"; grep WARN render.log; }
     build --comp full.comp --render out.png > /dev/null 2>&1; want 0 $? "--render to a PNG"
     "$PY" -c "from PIL import Image; im = Image.open('out.png'); print('  ok: out.png', im.size) if im.size == Image.open('$PHOTO').size else print('  BAD: size')"
-    for look in airy film cool-fair creamy hk bw; do
+    for look in airy film cool-fair creamy hk bw flash-film flash-ccd soft-cine gloss dapple red-light grapefruit; do
         build --init "$SMALL" --comp "look_$look.comp" --look $look > "look_$look.log" 2>&1; want 0 $? "--look $look"
         [ -f "look_$look.checks/look.jpg" ] || echo "  BAD: no look.jpg for $look"
     done
     build --init "$SMALL" --comp lookstrength.comp --look film --strength 0.6 --no-checks > /dev/null 2>&1
     has "--strength sets the grade folder's opacity" grep -m1 '"opacity": 0.6' lookstrength.comp/manifest.json
     order look_film.comp "a grade sits above the photo" 🎬 原图
+    has "the phone-app kinds of filter start at 65%" grep -m1 '"opacity": 0.65' look_gloss.comp/manifest.json
+    build --comp look_gloss.comp --look gloss --no-checks > again.log 2>&1
+    has "...and aren't added twice" grep -m1 "\[SKIP\] --look gloss" again.log
+    for look in flash-film gloss dapple red-light; do
+        build --init "$PHOTO" --comp "big_$look.comp" --look $look --no-checks > "big_$look.log" 2>&1; want 0 $? "--look $look on a portrait"
+        build --comp "big_$look.comp" --render "big_$look.png" > "big_$look.render.log" 2>&1
+        [ "$(grep -c WARN "big_$look.render.log")" = 0 ] && echo "  ok: ...and the render reproduces it all" || echo "  BAD: render warnings for $look"
+    done
+    "$PY" - "$HERE/../scripts" "$PHOTO" <<'EOF'
+# What each masked filter does, where: measured on the renders.
+import json, sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import cv2, numpy as np, retouch_builder as rb
+from PIL import Image
+def check(good, what, detail=""): print(f"  ok: {what}" if good else f"  BAD: {what} {detail}")
+photo = rb.luma(np.asarray(Image.open(sys.argv[2]).convert("RGB")).astype(np.float32))
+project = rb.Project.open("big_gloss.comp")
+people, skin = project.people(), project.skin()[0] > 200
+faces = project.faces()
+def change(look): return rb.luma(np.asarray(Image.open(f"big_{look}.png").convert("RGB")).astype(np.float32)) - photo
+def mask(look, begins):
+    m = json.load(open(f"big_{look}.comp/manifest.json"))
+    layer = next(l for l in m["layers"] if l["name"].startswith(begins))
+    return np.asarray(Image.open(f"big_{look}.comp/images/{layer['maskFile']}")).astype(np.float32) / 255
+flash = change("flash-film")
+check(flash[skin].mean() > 5 and flash[(people < 0.05) & (photo > 40)].mean() < -3, "flash-film: the skin is lit, the background goes darker",
+      f"{flash[skin].mean():.1f} {flash[(people < 0.05) & (photo > 40)].mean():.1f}")
+subject, background = mask("flash-film", "闪光补光"), mask("flash-film", "背景压暗")
+check((subject + background).max() < 1.02, "...the two masks don't overlap", (subject + background).max())
+sheen = mask("gloss", "水光")
+bright = np.percentile(photo[skin], 80)
+check(sheen[skin & (photo > bright)].mean() > 2 * sheen[skin & (photo < np.percentile(photo[skin], 40))].mean()
+      and sheen[people < 0.05].max() < 0.05, "gloss: the sheen is on the skin's lit side and nowhere else")
+check(0 < change("gloss")[skin].mean() < 25 and (change("gloss") + photo)[skin].max() <= 255, "...and is moderate",
+      f"{change('gloss')[skin].mean():.1f}")
+shade = mask("dapple", "叶影")
+eyes = rb.feature_mask(shade.shape, faces, ("eyes",)) > 0
+check(0.15 < shade.mean() < 0.6 and shade.std() > 0.15, "dapple: leaves' shadows over part of the frame", f"{shade.mean():.2f} {shade.std():.2f}")
+check(shade[eyes].max() < 0.5, "...hardly on the eyes", f"{shade[eyes].max():.2f}")
+check(np.array_equal(rb.leaf_shadows(300, 400, 7), rb.leaf_shadows(300, 400, 7))
+      and not np.array_equal(rb.leaf_shadows(300, 400, 7), rb.leaf_shadows(300, 400, 8)), "...the same for the same project, others for others")
+red = np.asarray(Image.open("big_red-light.png").convert("RGB")).astype(np.float32)
+check((red[..., 0] >= red[..., 1:].max(axis=2) - 1).mean() > 0.98, "red-light: red everywhere")
+EOF
+    "$PY" -c "
+import numpy as np; from PIL import Image
+y, x = np.mgrid[0:600, 0:800]
+Image.fromarray(np.dstack([x * 0.2 + 60, y * 0.3 + 40, 200 - x * 0.1]).astype(np.uint8)).save('scene.png')"
+    for look in flash-ccd gloss dapple; do
+        build --init scene.png --comp "scene_$look.comp" --look $look > "scene_$look.log" 2>&1; want 0 $? "--look $look with nobody in the photo"
+    done
+    has "...the flash is brighter in the middle" grep -m1 "没认出人，按中间亮、四周暗" scene_flash-ccd.log
+    has "...the sheen's mask is black, and says so" grep -m1 "no face or skin found" scene_gloss.log
+    validate big_*.comp scene_*.comp
     "$PY" -c "
 import json; p = 'look_film.comp/manifest.json'; m = json.load(open(p))
 blur = dict(m['layers'][-1]); blur.update(id='0C5E7A91-3B2D-4F6A-8E1C-9D0B7A6F5E4D', name='motion', parentID=None)
@@ -937,6 +1003,49 @@ blur['adjustment'] = dict(blur['adjustment'], kind='Motion Blur'); blur.pop('par
 json.dump(m, open(p, 'w'))"
     build --comp look_film.comp --render > motion.log 2>&1; want 0 $? "a render with a Motion Blur layer"
     has "...says it is left out" grep -m1 "isn't reproduced" motion.log
+    "$PY" - "$HERE/../scripts" <<'EOF'
+# Layers clipped to one that is hidden are hidden too, up the stack (Compositor 1.6.15's LayerOrder); a base above
+# them, or in another folder, doesn't count. Each case: (id, clipped to, visible, folder) bottom to top, what is drawn.
+import sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import retouch_builder as rb
+cases = {
+    "a shown base: all of its stack": ([("base", None, 1, None), ("a", "base", 1, None), ("b", "base", 1, None)], "base a b"),
+    "a hidden base hides its stack, not the layer above": (
+        [("base", None, 0, None), ("a", "base", 1, None), ("b", "base", 1, None), ("top", None, 1, None)], "top"),
+    "...and what is clipped to a layer it hides": ([("base", None, 0, None), ("a", "base", 1, None), ("b", "a", 1, None)], ""),
+    "a hidden clipped layer leaves the others": ([("base", None, 1, None), ("a", "base", 0, None), ("b", "base", 1, None)], "base b"),
+    "a hidden base above doesn't count": ([("a", "base", 1, None), ("base", None, 0, None)], "a"),
+    "a hidden base in another folder doesn't count": ([("base", None, 0, "f"), ("a", "base", 1, None)], "a"),
+}
+for what, (stack, drawn) in cases.items():
+    layers = [{"id": "f", "name": "f", "isGroup": True, "isVisible": True}]
+    layers += [{"id": i, "name": i, "maskSourceID": source, "isVisible": bool(on), "parentID": folder} for i, source, on, folder in stack]
+    project = rb.Project("clip.comp", {"width": 2, "height": 2, "layers": layers})
+    seen = [record["id"] for record in layers[1:] if record["isVisible"] and not project._clipped_away(record)]
+    print(f"  ok: {what}" if " ".join(seen) == drawn else f"  BAD: {what}: drew {seen}")
+EOF
+    build --init "$SMALL" --comp clip.comp --no-checks --neutral-gray > /dev/null 2>&1
+    "$PY" - <<'EOF'
+import json, uuid
+from PIL import Image
+m = json.load(open("clip.comp/manifest.json"))
+photo = m["layers"][0]
+base, red = str(uuid.uuid4()).upper(), str(uuid.uuid4()).upper()
+for uid, color in ((base, (0, 0, 0, 255)), (red, (255, 0, 0, 255))):
+    Image.new("RGBA", (m["width"], m["height"]), color).save(f"clip.comp/images/{uid}.png")
+    layer = dict(photo, id=uid, name=uid, imageFile=f"{uid}.png", isVisible=uid == red)
+    if uid == red:
+        layer["maskSourceID"] = base
+    m["layers"].append(layer)
+json.dump(m, open("clip.comp/manifest.json", "w"))
+EOF
+    validate clip.comp
+    build --comp clip.comp --render clip.png > clip.log 2>&1; want 0 $? "a render with a layer clipped to a hidden one"
+    "$PY" -c "
+from PIL import Image; import numpy as np
+image = np.asarray(Image.open('clip.png').convert('RGB')).reshape(-1, 3)
+print('  ok: ...without that layer' if image.std(axis=0).min() > 5 else '  BAD: the clipped layer was drawn')"
     validate full.comp look_*.comp lookstrength.comp
 }
 
@@ -1044,6 +1153,45 @@ print('  ok: ...still format 21 with its Reduce Noise layer' if m['version'] == 
     cp -R vl.comp vb.comp && reduce_noise vb.comp 21 150
     "$VALIDATE" vb.comp > /dev/null; want 1 $? "a Reduce Noise strength over 100 fails"
     build --comp vb.comp --check > /dev/null 2>&1; want 1 $? "...and --check refuses it too"
+    # Compositor 1.8 saves format 23: strokes inside shapes (22) and layers linked to a movie (23) are kept as they are
+    local shape='"shape": {"kind": "Rectangle", "red": 1, "green": 1, "blue": 1, "cornerRadius": 0'
+    local line='"shape": {"kind": "Line", "red": 1, "green": 1, "blue": 1, "cornerRadius": 0'
+    local stroke='"strokeWidth": 12.5, "strokeRed": 0.2, "strokeGreen": 0.4, "strokeBlue": 1}'
+    local movie='"movie": {"bookmark": "Ym9vaw==", "duration": 4.5, "seconds": 1.25}'
+    cp -R vl.comp w.comp && extras w.comp 23 "{$shape, $stroke, $movie}"
+    "$VALIDATE" w.comp > /dev/null; want 0 $? "a format-23 project with a stroked shape and a movie layer passes"
+    build --comp w.comp --check > /dev/null 2>&1; want 0 $? "...and passes --check"
+    cp w.comp/manifest.json w.before.json
+    build --comp w.comp --delicious-skin --grain --no-checks > w.log 2>&1; want 0 $? "...and takes new layers"
+    lacks "...with no warning that the format is newer than the skill knows" grep -m1 "newer than" w.log
+    "$PY" - <<'EOF'
+import json
+a, b = (json.load(open(p)) for p in ("w.before.json", "w.comp/manifest.json"))
+x = a["layers"][0]
+y = next(l for l in b["layers"] if l["id"] == x["id"])
+fine = b["version"] == 23 and x == y and len(b["layers"]) > len(a["layers"])
+print("  ok: ...still format 23, the shape and the movie untouched" if fine else f"  BAD: version {b['version']}, {y}")
+EOF
+    "$VALIDATE" w.comp > /dev/null; want 0 $? "...and still passes"
+    cp -R vl.comp w22.comp && extras w22.comp 22 "{$shape, $stroke}"
+    "$VALIDATE" w22.comp > /dev/null; want 0 $? "a stroked shape in a format-22 project passes"
+    build --comp w22.comp --check > /dev/null 2>&1; want 0 $? "...and passes --check"
+    cp -R vl.comp w21.comp && extras w21.comp 21 "{$shape, $stroke}"
+    refused "a stroked shape in a format-21 project" w21.comp
+    cp -R vl.comp wl.comp && extras wl.comp 23 "{$line, $stroke}"
+    refused "a stroke on a line" wl.comp
+    cp -R vl.comp wz.comp && extras wz.comp 23 "{$shape, \"strokeWidth\": 0, \"strokeRed\": 0, \"strokeGreen\": 0, \"strokeBlue\": 0}}"
+    refused "a stroke 0 wide" wz.comp
+    cp -R vl.comp wc.comp && extras wc.comp 23 "{$shape, \"strokeWidth\": 5, \"strokeRed\": 0, \"strokeGreen\": 0}}"
+    refused "a stroke without its whole color" wc.comp
+    cp -R vl.comp wm.comp && extras wm.comp 22 "{$movie}"
+    refused "a movie layer in a format-22 project" wm.comp
+    cp -R vl.comp ws.comp && extras ws.comp 23 '{"movie": {"bookmark": "Ym9vaw==", "duration": 4.5, "seconds": 9}}'
+    refused "a movie's playhead past its end" ws.comp
+    cp -R vl.comp wd.comp && extras wd.comp 23 '{"movie": {"bookmark": "Ym9vaw==", "seconds": 0}}'
+    refused "a movie without its duration" wd.comp
+    cp -R vl.comp wg.comp && extras wg.comp 23 "{$movie, \"gif\": {}}"
+    refused "a layer that is both a movie and a GIF" wg.comp
 }
 
 suite_timing() {  # on request: a 24-megapixel photo through the dr5 preset with the neutral gray

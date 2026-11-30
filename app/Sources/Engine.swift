@@ -9,8 +9,10 @@ import Observation
 /// so the script can undo what it had half written.
 final class CommandRun: @unchecked Sendable {
     private let process = Process()
+    private let input: Data?  // what the command reads from stdin, if anything
 
-    init(_ executable: URL, _ arguments: [String], environment: [String: String] = [:]) {
+    init(_ executable: URL, _ arguments: [String], environment: [String: String] = [:], input: Data? = nil) {
+        self.input = input
         process.executableURL = executable
         process.arguments = arguments
         var env = ProcessInfo.processInfo.environment
@@ -26,7 +28,8 @@ final class CommandRun: @unchecked Sendable {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
-        process.standardInput = FileHandle.nullDevice
+        let stdin = input == nil ? nil : Pipe()
+        process.standardInput = stdin ?? FileHandle.nullDevice as Any
         // The exit status comes from the termination handler, set before the launch. (Not waitUntilExit: from a
         // background task's thread it can wait for ever on a command long gone, the photo stuck at 处理中.)
         let exit = AsyncStream<Int32> { continuation in
@@ -39,6 +42,11 @@ final class CommandRun: @unchecked Sendable {
             await line("[Error] \(error.localizedDescription)")
             return -1
         }
+        if let input, let writer = stdin?.fileHandleForWriting {
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)  // a command already gone mustn't end the app
+            try? writer.write(contentsOf: input)
+            try? writer.close()
+        }
         let reader = pipe.fileHandleForReading
         let lines = AsyncStream<String> { continuation in
             Thread.detachNewThread {
@@ -46,11 +54,14 @@ final class CommandRun: @unchecked Sendable {
                 while true {
                     let data = reader.availableData  // blocks until there is output; empty once the command is done
                     if data.isEmpty { break }
-                    buffer.append(data)
-                    while let newline = buffer.firstIndex(of: 0x0A) {
-                        continuation.yield(String(decoding: buffer[buffer.startIndex..<newline], as: UTF8.self))
-                        buffer.removeSubrange(buffer.startIndex...newline)
+                    var rest = data[...]  // only what is new is searched: a line can be megabytes (an MCP preview)
+                    while let newline = rest.firstIndex(of: 0x0A) {
+                        buffer.append(rest[..<newline])
+                        continuation.yield(String(decoding: buffer, as: UTF8.self))
+                        buffer.removeAll()
+                        rest = rest[(newline + 1)...]
                     }
+                    buffer.append(rest)
                 }
                 if !buffer.isEmpty { continuation.yield(String(decoding: buffer, as: UTF8.self)) }
                 continuation.finish()
@@ -472,6 +483,7 @@ enum PhotoCraftApp {
     func stop() {
         stopRequested = true
         run?.interrupt()
+        compositor.cancelSave()
     }
 
     private func process(_ index: Int, script: URL) async {
@@ -526,6 +538,17 @@ enum PhotoCraftApp {
             if stopRequested {
                 if input != job.source { try? fm.removeItem(at: input) }
                 update(id) { $0.status = .cancelled; $0.step = "已取消" }
+                return
+            }
+            if let reason = outcome.stop {
+                if input != job.source { try? fm.removeItem(at: input) }
+                update(id) { job in
+                    job.status = .failed(reason)
+                    job.step = "失败"
+                    job.fraction = nil
+                    job.seconds = Date().timeIntervalSince(started)
+                    job.finished = Date()
+                }
                 return
             }
         }
@@ -588,6 +611,9 @@ enum PhotoCraftApp {
     static func saveNote(_ outcome: CompositorLink.SaveOutcome) -> String {
         switch outcome {
         case .saved: "[app] 已替你在 Compositor 里保存"
+        case .unchanged: "[app] Compositor 里没有未保存的改动，不用再存"
+        case .sameName: "[app] Compositor 前面的是另一个同名工程，存下的是它；这个工程按磁盘上的版本处理"
+        case .unanswered, .notSaved: "[app] " + (outcome.stop ?? "")
         case .nothingToSave: "[app] 按了 Compositor 的「存储」，它没有写盘：当作没有未保存的改动（若它其实还在保存，脚本会发现并自动再跑一次）"
         case .otherProject: "[app] Compositor 前面已经换成别的工程，没有替你保存；按磁盘上的版本处理"
         case .noMenu: "[app] 没找到 Compositor 的「存储」菜单项，没有替你保存；有未保存的改动请先 ⌘S"

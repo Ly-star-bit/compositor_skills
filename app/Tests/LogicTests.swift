@@ -37,6 +37,19 @@ enum LogicTests {
                ["--init", "/shoot/Anna.jpg", "--comp", "/shoot/Anna.comp", "--preset", "studio", "--blur-radius", "auto", "--strength", "0.70",
                 "--look", "cool-fair", "--no-checks", "--progress"],
                "strength, look, no render, no checks")
+        expect(Set(Look.grades + Look.filters) == Set(Look.allCases) && Look.grades.count + Look.filters.count == Look.allCases.count, true,
+               "every look is offered, once")
+        // the script's own names, in the order it lists them, against the app's
+        let builder = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../scripts/retouch_builder.py").standardizedFileURL, encoding: .utf8)) ?? ""
+        let known = builder.components(separatedBy: "\n").drop { !$0.hasPrefix("LOOKS = {") }.prefix { $0 != "}" }
+            .compactMap { line -> String? in
+                guard line.hasPrefix("    \""), let colon = line.range(of: "\": (\"") else { return nil }
+                let title = line[colon.upperBound...].prefix { $0 != "\"" }
+                return "\(line.dropFirst(5).prefix { $0 != "\"" }) \(title)"
+            }
+        expect(Set(known), Set(Look.allCases.filter { $0 != .none }.map { "\($0.rawValue) \($0.title)" }),
+               "the app's looks are the script's, by the same names")
         settings.strength = 1.0000001
         expect(Arguments.command(for: job, input: photo, project: project, settings: settings).contains("--strength"), false,
                "strength 1 is left out")

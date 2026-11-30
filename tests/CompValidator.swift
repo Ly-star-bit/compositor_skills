@@ -5,8 +5,10 @@
 // ImageAdjustments.swift, LayerGroups.swift, LiveLayerMask.swift, LayerMask.swift and DocumentLimits.swift at commit
 // 22c7b8d5, the effect records from LayerEffects.swift at b4bfdea (whose ProjectStore validation matches 22c7b8d5), and
 // the format 12/13 image rules (16-bit PNG layers, OpenEXR HDR layers) from ProjectStore.swift at e8c9e29 (2026-10-12),
-// and format 21 (Reduce Noise layers) from ProjectStore.swift and LayerAdjustment.swift at v1.6.2 (0bc0a8a, 2026-11-03).
-// Types this skill never writes (text, shape) are stubbed, and errors carry a reason so a failure says which rule
+// and format 21 (Reduce Noise layers) from ProjectStore.swift and LayerAdjustment.swift at v1.6.2 (0bc0a8a, 2026-11-03),
+// and formats 22 (strokes inside shapes) and 23 (movie layers) from ProjectStore.swift, ShapeTool.swift and
+// MovieFramePicker.swift at v1.8.1 (12df222, 2026-11-28); the other files' rules are the same there as at v1.6.2.
+// Types this skill never writes (text, GIF) are stubbed, and errors carry a reason so a failure says which rule
 // tripped. Effects out of range fail here, though Compositor loads them (and then doesn't draw them).
 //
 // MIT License
@@ -56,7 +58,7 @@ enum ProjectError: Error, CustomStringConvertible {
 
 // MARK: - ProjectStore.swift
 struct ProjectManifest: Codable {
-    static let current = 21
+    static let current = 23
     static let supported = 1...ProjectManifest.current
     var format = "com.compositor.project"
     var version = ProjectManifest.current
@@ -89,10 +91,39 @@ struct ProjectLayerRecord: Codable {
     var shape: LayerShapeStyle? = nil
     var effects: LayerEffects? = nil
     var text: LayerTextStyle? = nil
+    var gif: ProjectGIFRecord? = nil
+    var movie: MovieLink? = nil
+}
+
+// MARK: - ShapeTool.swift and MovieFramePicker.swift (v1.8.1): the Codable fields
+enum ShapeKind: String, Codable { case rectangle = "Rectangle", ellipse = "Ellipse", line = "Line" }
+enum ShapeLineStyle: String, Codable { case solid = "Solid", dotted = "Dotted", dashed = "Dashed", longDash = "Long Dash" }
+enum ShapeLineCap: String, Codable { case square = "Square", round = "Round" }
+struct LayerShapeStyle: Codable {
+    var kind: ShapeKind
+    var red: CGFloat
+    var green: CGFloat
+    var blue: CGFloat
+    var cornerRadius: CGFloat
+    var smoothing: Bool? = nil
+    var lineWidth: CGFloat? = nil
+    var start: CGPoint? = nil
+    var end: CGPoint? = nil
+    var lineStyle: ShapeLineStyle? = nil
+    var lineCap: ShapeLineCap? = nil
+    var strokeWidth: CGFloat? = nil
+    var strokeRed: CGFloat? = nil
+    var strokeGreen: CGFloat? = nil
+    var strokeBlue: CGFloat? = nil
+}
+struct MovieLink: Codable {
+    let bookmark: Data
+    let duration: Double
+    var seconds: Double
 }
 
 // Stubs for metadata this skill never writes.
-struct LayerShapeStyle: Codable {}
+struct ProjectGIFRecord: Codable {}
 struct TextRun: Codable {}
 struct LayerTextStyle: Codable {
     var colorRuns: [TextRun]? = nil
@@ -596,6 +627,24 @@ func validate(_ manifest: ProjectManifest) throws {
     guard (1...DocumentLimits.maxSide).contains(manifest.width), (1...DocumentLimits.maxSide).contains(manifest.height),
           manifest.layers.count <= 10_000 else { throw ProjectError.tooLarge("canvas or layer count") }
     for layer in manifest.layers {
+        if let movie = layer.movie {
+            guard manifest.version == 23, layer.imageFile != nil, layer.isGroup != true, layer.gif == nil,
+                  movie.duration.isFinite, movie.duration > 0, (0...movie.duration).contains(movie.seconds) else { throw ProjectError.invalid("movie on \(layer.name)") }
+        }
+        if layer.shape?.smoothing == true {
+            guard manifest.version >= 14 else { throw ProjectError.invalid("shape smoothing needs v14") }
+        }
+        if let shape = layer.shape, shape.lineStyle != nil || shape.lineCap != nil {
+            guard manifest.version >= 15, shape.kind == .line else { throw ProjectError.invalid("line style on \(layer.name)") }
+        }
+        if let shape = layer.shape,
+           shape.strokeWidth != nil || shape.strokeRed != nil || shape.strokeGreen != nil || shape.strokeBlue != nil {
+            guard manifest.version >= 22, shape.kind == .rectangle || shape.kind == .ellipse,
+                  let width = shape.strokeWidth, width.isFinite, width > 0, width <= 5000,
+                  let red = shape.strokeRed, let green = shape.strokeGreen, let blue = shape.strokeBlue,
+                  red.isFinite, green.isFinite, blue.isFinite,
+                  (0...1).contains(red), (0...1).contains(green), (0...1).contains(blue) else { throw ProjectError.invalid("shape stroke on \(layer.name)") }
+        }
         if let text = layer.text {
             guard text.isValid,
                   text.colorRuns == nil || manifest.version >= 10,

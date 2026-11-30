@@ -96,6 +96,7 @@ struct BallView: View {
 /// smoothing is masked, the color grade, the glow and the strength, and the button. Settings are the main window's own.
 struct FloatingPicker: View {
     @Bindable var studio: Studio
+    var height = FloatingMode.pickerSize.height  // more, for a picture of all that scrolls
     private var link: CompositorLink { studio.compositor }
 
     var body: some View {
@@ -148,7 +149,7 @@ struct FloatingPicker: View {
             Divider().opacity(0.6)
             footer.padding(14)
         }
-        .frame(width: FloatingMode.pickerSize.width - 12, height: FloatingMode.pickerSize.height - 12)
+        .frame(width: FloatingMode.pickerSize.width - 12, height: height - 12)
         .glassCard(corner: 24, padding: 0)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
@@ -254,8 +255,8 @@ struct FloatingPicker: View {
 
     private var looks: some View {
         section("调色") {
-            HStack(spacing: 4) {
-                ForEach(Look.allCases) { look in
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 9) {
+                ForEach(Look.grades + Look.filters) { look in  // a row each
                     Button { studio.settings.look = look } label: {
                         VStack(spacing: 4) {
                             ZStack {

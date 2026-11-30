@@ -5,12 +5,12 @@ description: >-
   them headless: DR5-style skin smoothing (automatic skin mask or brushed on by hand), neutral gray and dual curves
   for dodge & burn, an AI first pass of that dodge & burn painted on them for the user to check (skin patches evened,
   dark circles lifted, smile lines lightened), 3D sculpt, eye brilliance, frequency separation, color grades
-  (airy, film, cool-fair, creamy, HK, B&W), glow (pro-mist, halation, dream; any color), grain and observation
-  folders, as layers, live adjustment layers and masks painted in from Apple Vision face landmarks and segmentation,
+  (airy, film, cool-fair, creamy, HK, B&W), phone-app style filters,
+  glow (pro-mist, halation, dream; any color), grain and observation folders, as layers, live adjustment layers and masks painted in from Apple Vision face landmarks and segmentation,
   which the user keeps editing in Compositor. Use when the user mentions Compositor or a .comp file, or wants a
   retouching setup for a portrait: 修图工程, 人像精修, 磨皮, DR5, 手动磨皮, 中性灰, 双曲线, AI 修光影, 自动中性灰,
   帮我刷一遍光影, 黑眼圈, 法令纹, 重算, 骨相, 眼神光, 调色,
-  滤镜, 日系, 胶片, 冷白皮, 奶油肌, 港风, 黑白, 辉光, 黑柔, 柔焦, 高低频, 观察组, 渲染预览.
+  滤镜, 美图滤镜, 闪光灯, 水光肌, 树荫, 红光, 西柚, 日系, 胶片, 冷白皮, 奶油肌, 港风, 黑白, 辉光, 黑柔, 柔焦, 高低频, 观察组, 渲染预览.
 ---
 
 # Compositor 人像精修工程
@@ -65,6 +65,9 @@ python3 "$B" --comp "/path/Portrait.comp" --glow mist --glow halation:red
 # 调色：胶片暖调（文件夹不透明度 70%）
 python3 "$B" --comp "/path/Portrait.comp" --look film --strength 0.7
 
+# 流行滤镜：闪光胶片（默认 65%；--strength 在它上面乘）
+python3 "$B" --comp "/path/Portrait.comp" --look flash-film
+
 # 手修之后（比如在高低频上修过），按现在的画面重算磨皮层；先让用户在 Compositor 里 ⌘S 保存
 python3 "$B" --comp "/path/Portrait.comp" --refresh
 
@@ -75,7 +78,7 @@ python3 "$B" --comp "/path/Portrait.comp" --render
 python3 "$B" --comp "/path/Portrait.comp" --check
 ```
 
-输入支持 JPEG、PNG、TIFF（含 16 位、EXIF 方向、嵌入的 ICC）；HEIC、RAW 先转换（`sips -s format tiff in.heic --out in.tif`）。16 位照片新建时保留 16 位（格式 12，要 Compositor 1.5 以上）；给旧版 Compositor 用加 `--8bit`。已有工程可以是 Compositor 存的格式 12 到 21，版本保持不变。细节见 modules.md「依赖与输入」。
+输入支持 JPEG、PNG、TIFF（含 16 位、EXIF 方向、嵌入的 ICC）；HEIC、RAW 先转换（`sips -s format tiff in.heic --out in.tif`）。16 位照片新建时保留 16 位（格式 12，要 Compositor 1.5 以上）；给旧版 Compositor 用加 `--8bit`。已有工程可以是 Compositor 存的格式 12 到 23，版本保持不变。细节见 modules.md「依赖与输入」。
 
 ## 预设
 
@@ -99,7 +102,7 @@ python3 "$B" --comp "/path/Portrait.comp" --check
 | `--dual-curves` | 双曲线：提亮、压暗各一层 | 曲线调整层 · 明度 · 黑蒙版 · 「🌓 光影」 | 低流量白画笔做 dodge & burn |
 | `--ai-light [档位\|look]` | AI 光影：第一遍 dodge & burn（肤色不匀、黑眼圈、法令纹）；`look` 只量不画。见下文 | 画好的中性灰层（`--ai-light-on curves`：画好蒙版的两层曲线）· 「🌓 光影」 | 开观察组检查；降不透明度、擦掉、接着刷 |
 | `--eyes` | 眼神光：Sharpen 实时调整层（格式 19 起；更早的工程是锐化像素层） | 调整层 · 70% · 预涂虹膜 · 「😊 五官」 | 调不透明度 |
-| `--look 风格` | 调色：`airy` 日系清透、`film` 胶片暖调、`cool-fair` 冷白皮、`creamy` 奶油肌、`hk` 港风、`bw` 黑白 | 两三个实时调整层 · 「🎬 调色 · 风格」文件夹，不透明度 = `--strength` | 调文件夹不透明度；双击各层微调 |
+| `--look 风格` | 调色：`airy` 日系清透、`film` 胶片暖调、`cool-fair` 冷白皮、`creamy` 奶油肌、`hk` 港风、`bw` 黑白。流行滤镜（见下）：`flash-film` 闪光胶片、`flash-ccd` 闪光直出、`soft-cine` 柔光电影、`gloss` 水光光泽、`dapple` 树荫光影、`red-light` 红光、`grapefruit` 西柚 | 实时调整层，闪光、水光、树荫带画好的蒙版 · 「🎬 调色 · 风格」文件夹，不透明度 = `--strength`（流行滤镜再乘 65%，红光 80%） | 调文件夹不透明度；双击各层微调；擦改蒙版 |
 | `--glow [风格[:颜色[,颜色]]]` | 辉光：`mist` 黑柔（默认）、`halation` 胶片光晕、`dream` 梦幻柔焦；颜色 `natural` `white` `gold` `film` `red` `rose` `lavender` `ice` `teal` 或 `#RRGGBB`，两个颜色是双色；可写多次叠加 | 滤色像素层（`dream` 是高斯模糊调整层）· 白蒙版 · 「🌟 辉光」 | 调不透明度；黑画笔擦掉不想发光处（如眼睛）；颜色叠加里换色 |
 | `--grain` | 胶片颗粒，尺寸随分辨率 | Grain 调整层 · 观察组之下 | 双击调强度、尺寸 |
 | `--inspection` | 两个观察组：黑白加反差、颜色差异 ×3，按这张脸校准 | 默认隐藏的调整层文件夹 · 最顶 | 打开其一检查，交付前关闭 |
@@ -113,6 +116,25 @@ python3 "$B" --comp "/path/Portrait.comp" --check
 - `--refresh`：手修之后按现在的画面重算磨皮层（以及旧格式工程里的眼神光像素层），不加新图层，见下文。
 
 算法、阈值、和 DR5 插件的对比、辉光颜色表、各参数的取值细节：modules.md「模块」。
+
+### 流行滤镜怎么选
+
+用户说"美图的滤镜"时用这些。它们是**同类效果，不是美图的原版滤镜**（美图没有公开参数，这里也不用它的素材），要这样告诉用户；全部在本机计算，不上传照片。
+
+| 用户想要的 | 用 | 说明 |
+|---|---|---|
+| 闪光富士、胶片闪光、逆光或偏暗的照片 | `flash-film` | 人物提亮、背景压暗、胶片底色 |
+| 闪光佳能、G7X、CCD 直出 | `flash-ccd` | 提亮更多、反差更干净、去黄 |
+| mini 50、iP XS Max、电影感 | `soft-cine` | 柔和反差，人物和背景轻轻分开 |
+| 光泽、水光肌 | `gloss` | 只提亮皮肤本来就受光的地方；不是磨皮，可以和磨皮一起用 |
+| 树荫光影 | `dapple` | 每个工程的叶影不一样，避开眼睛和嘴 |
+| 红光 | `red-light` | 先去掉原来的颜色再染红，蓝色、绿色的东西会变暗 |
+| 西柚、氧气感、清新 | `grapefruit` | 明亮、粉橘 |
+
+- 默认强度偏低，保留皮肤纹理；用户嫌淡就调高文件夹的不透明度（还没加时用 `--strength 1.3`），嫌假就调低。
+- 深肤色：闪光两种和水光会提亮皮肤，闪光、水光、西柚会让棕色皮肤略微发灰。看 `look.jpg`，变白或发灰就调低强度，并告诉用户。
+- 没认出人时，闪光类按中间亮、四周暗处理；没认出人脸时，水光是黑蒙版，要手涂，脚本会警告。
+- 一次只加一种；已有同一种就跳过。跑完看 `look.jpg`：人物边缘有没有光晕，脸有没有过亮、变平，叶影有没有挡住五官。
 
 ## AI 光影：先替用户刷一遍（`--ai-light`）
 
@@ -164,7 +186,7 @@ python3 "$B" --comp "/path/Portrait.comp" --check
 ## 须知
 
 - 重复运行不会堆第二套图层：高低频（换了 `--blur-radius` 且没手修过时按新半径重做）、中性灰、骨相、实时的眼神光、同一种调色、颗粒、观察组已有就跳过（`[SKIP]`），磨皮按这次的参数原地重做（`重做 · 保留蒙版`），双曲线只补缺的那一层，AI 光影已有就跳过（要重做加 `--ai-light-redo`），只有辉光会叠加。没写 `auto`/`manual` 时，工程里已有的磨皮是哪种就重做哪种。
-- 像素层是快照，调整层是实时的。骨相、眼神光在格式 18/19 起的工程里是实时调整层，更早的工程里是像素层，脚本会说明；新建工程的版本跟着内容走（含眼神光 19，`--8bit` 固定 11），已有工程保持版本，在 Compositor 里保存一次就升到最新格式（1.5.x 是 20，1.6 是 21）。
+- 像素层是快照，调整层是实时的。骨相、眼神光在格式 18/19 起的工程里是实时调整层，更早的工程里是像素层，脚本会说明；新建工程的版本跟着内容走（含眼神光 19，`--8bit` 固定 11），已有工程保持版本，在 Compositor 里保存一次就升到最新格式（1.5.x 是 20，1.6 是 21 或 22，1.7.2 起是 23）。
 - 写入是安全的：新文件先放在包内隐藏文件夹 `.retouch/`，校验通过后几毫秒内一起落地，Compositor 只重载一次；运行中工程若被 Compositor 保存过，脚本报错退出、不改动，再跑一次即可。
 - `app/` 里是这个脚本的 macOS 图形界面「Compositor 工具」：自动认出 Compositor 正在编辑的工程、一键精修、批量处理，不用和 AI 对话（AI 光影还没有做进界面，只能通过脚本用）。用户想点按钮时告诉他们，不要替用户启动它，也不要打开访达。
 - 用户要的是 PhotoCraft（`.pcraft` 文档）时，用 `photocraft-retouch/` 里的技能（它有自己的 SKILL.md，同样的模块，用这个脚本计算图层）；「Compositor 工具」也有 PhotoCraft 标签页。在 PhotoCraft 里让 AI 刷中性灰、双曲线，用 `photocraft-dodge-burn/`（通过 PhotoCraft 的 MCP 用它自己的画笔画，不依赖 Apple Vision，Windows 也能用）；液化用 `photocraft-liquify/`。

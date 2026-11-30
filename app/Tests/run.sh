@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tests for the Compositor 工具 app, all headless: nothing opens a window, the app itself is never launched.
 #
-#   app/Tests/run.sh               the logic tests (offline, seconds)
+#   app/Tests/run.sh               the logic tests, and the save tests against a stand-in for Compositor's MCP
+#                                  server (offline, about a minute with the builds)
 #   app/Tests/run.sh e2e           also end-to-end: builds the Python environment from the internet into a scratch
 #                                  folder, as the first launch does, then runs real batches (a few minutes)
 #   SUPPORT=<folder>               reuse an environment from an earlier e2e run instead of a fresh one
@@ -21,6 +22,8 @@ build() {  # build <Test>: the test's own main with the app's sources
 status=0
 echo "== building the logic tests"
 build LogicTests && "$WORK/LogicTests" || status=1
+echo "== building the save tests"
+build SaveTests && "$WORK/SaveTests" || status=1
 
 if [ "${1:-}" = e2e ]; then
     PHOTOS="$HOME/Library/Caches/compositor-retouch/tests/data"

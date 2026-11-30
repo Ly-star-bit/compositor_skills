@@ -413,7 +413,7 @@ def adjustment_cases():
     yield "sharpen, defaults", rb.sharpen()
     yield "sharpen, radius 2.7, 180%", rb.sharpen(amount=180, radius=2.7)
     for key, (label, layers) in rb.LOOKS.items():
-        for name, settings, _ in layers:
+        for name, settings, *_ in layers:
             yield f"look {key}: {name}", settings
 
 

@@ -100,13 +100,19 @@ struct InspectorView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle(title: "调色", symbol: "camera.filters",
                          trailing: studio.settings.look == .none ? nil : studio.settings.look.title)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
-                ForEach(Look.allCases) { look in
-                    LookTile(look: look, selected: studio.settings.look == look) { studio.settings.look = look }
-                }
-            }
+            lookGrid(Look.grades)
+            Text("流行滤镜").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            lookGrid(Look.filters)
         }
         .glassCard()
+    }
+
+    private func lookGrid(_ looks: [Look]) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
+            ForEach(looks) { look in
+                LookTile(look: look, selected: studio.settings.look == look) { studio.settings.look = look }
+            }
+        }
     }
 
     // MARK: glow
@@ -277,7 +283,7 @@ struct InspectorView: View {
                 Text("重").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             .tint(Theme.accentColor)
-            Text("辉光和调色文件夹的不透明度；磨皮的力度在上面单独选")
+            Text("辉光和调色文件夹的不透明度，流行滤镜再乘 65%（红光 80%）；磨皮的力度在上面单独选")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }
         .glassCard()
