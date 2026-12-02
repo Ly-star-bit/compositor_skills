@@ -782,6 +782,8 @@ class Run:
                      "--skin-strength", f"{strength:g}"]
         else:
             flags = ["--delicious-skin", "manual" if manual else "auto"]
+        if manual and self.RB.is_legacy_manual(node.name):  # brushed before the deep layer: made as it was, refreshed
+            flags.append("--manual-legacy")                 # or run again (deleted, the next run makes it deep)
         comp = self.builder(base, "refresh" if keep_settings else "delicious_skin", flags)
         record = next(r for r in comp.walk() if r["name"].startswith(self.RB.SMOOTH))
         pixels = comp.file(record["imageFile"])

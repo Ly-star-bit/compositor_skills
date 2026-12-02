@@ -197,7 +197,7 @@ struct InspectorView: View {
                 }
             }
             Text(smoothingOn
-                 ? (studio.settings.smoothingMask == .manual ? "手动：图层带黑蒙版，像 PS 里 DR5 手动磨皮一样，用白画笔刷哪里磨哪里"
+                 ? (studio.settings.smoothingMask == .manual ? "手动：图层带黑蒙版，像 PS 里 DR5 手动磨皮一样，用白画笔刷哪里磨哪里；画笔不透明度 20–30% 叠刷，刷得越多越光滑，眼睛、眉毛、嘴唇刷到也不变"
                                                               : "自动：按识别出的皮肤范围盖上，蒙版可擦改")
                  : "打开「DR5 磨皮」后可选")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -210,7 +210,9 @@ struct InspectorView: View {
                     }
                 }
             }
-            Text("轻 53%、中 88%、重 100% 盖在皮肤上；重也更积极地先祛痘。再点精修会按新力度重做已有的磨皮层")
+            Text(studio.settings.smoothingMask == .manual
+                 ? "手动刷出：轻 60%、中和重 100%，深浅由画笔决定；重也更积极地先祛痘。再点精修会按新力度重做已有的磨皮层"
+                 : "轻 53%、中 88%、重 100% 盖在皮肤上；重也更积极地先祛痘。再点精修会按新力度重做已有的磨皮层")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Text("质感").font(.system(size: 12, weight: .semibold))

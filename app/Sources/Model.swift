@@ -124,8 +124,9 @@ enum SmoothingMask: String, CaseIterable, Identifiable {
     }
 }
 
-/// How hard the DR5 smoothing works (the script's --skin-strength): its opacity, 53% / 88% / 100%, and how readily
-/// it heals spots first. Apart from the 强度 slider, which is for the glow and the color grade.
+/// How hard the DR5 smoothing works (the script's --skin-strength): its opacity, 53% / 88% / 100% on the skin mask,
+/// 60% / 100% / 100% brushed on by hand (that layer is deep, the brush sets the depth), and how readily it heals spots
+/// first. Apart from the 强度 slider, which is for the glow and the color grade.
 enum SkinStrength: String, CaseIterable, Identifiable {
     case light, medium, strong
     var id: String { rawValue }

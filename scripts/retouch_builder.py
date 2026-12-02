@@ -22,8 +22,10 @@ Skin stack, right above the photo (in the frequency-separation and skin folders)
                     first heals the spots it finds (acne, small dark or red marks, with skin texture from next to
                     them), then uses He's guided filter on the skin alone, keeps the shadows around eyes, nostrils and
                     lips and fades round dark spots. Its mask starts black, to brush on where wanted as in DR5's
-                    manual smoothing; `--delicious-skin auto` masks it to the skin found instead. A project that has
-                    one kind already keeps that kind unless one is named
+                    manual smoothing: that layer is made deep (the low-contrast texture flattened too, eyes, brows
+                    and lips left out) at 100%, so the brush sets how deep it goes; `--delicious-skin auto` masks the
+                    gentler layer to the skin found instead. A project that has one kind already keeps that kind
+                    unless one is named
 On top:
   --sculpt          3D sculpt: a live Tonal Contrast layer on the face's planes (format 18+; before that a
                     mid-frequency contrast pixel layer in Soft Light)
@@ -742,6 +744,19 @@ SPOT_LIMIT = 40.0     # a round dip deeper than this (L*, half of it at full str
 # and takes out 53%, soft 85% and 60%, smooth 78% and 64%, all with about two thirds of DR5's change next to the
 # features. On faces under ~400 px wide the floor makes soft and smooth nearly the same.
 TEXTURES = {"natural": (150.0, "保留毛孔"), "soft": (200.0, "质感柔和"), "smooth": (260.0, "质感光滑")}
+# The smoothing brushed on by hand is made deep, so the brush sets how much of it shows, from nothing to porcelain, as
+# with DR5 in Photoshop (the user, 2026-12-01: "使用白色画笔可以自己确定磨皮的深浅"). At full white it used to be the
+# automatic layer, which keeps 95-99% of the grain finer than 1/400 of the face and 79-89% of the texture up to 1/80
+# (four test portraits, on the skin away from the features), so no amount of brushing went past "barely changed". The
+# deep layer: the form smoothing with a looser edge (eps), a wider reach and more care next to the features
+# (DEEP_FORM), then a guided filter over what is left flattens the low-contrast texture (DEEP_TEXTURES: its reach as
+# 1/n of the face width, its eps in L* squared, the share of the finest grain that stays), easing off next to eyes,
+# nostrils and lips (DEEP_GUARD); eyes, brows and lips stay the photo's own, faded in over 1/40 of the face. At full
+# white with `natural`: 49-65% of the grain and 53-79% of the texture kept, blotches 77-83% (auto: 83-89%); inside
+# the eye openings and lips at most 3 levels changed; the lash line, nostrils and the smile lines' shape kept.
+DEEP_FORM = (400.0, 25.0, 0.6)  # eps (L* squared), reach (1/n of the face width), guard next to the features
+DEEP_TEXTURES = {"natural": (100.0, 25.0, 0.5), "soft": (80.0, 50.0, 0.4), "smooth": (60.0, 64.0, 0.3)}
+DEEP_GUARD = 0.7
 
 
 def masked_guided(p, guide, weight, radius, eps):
@@ -796,14 +811,18 @@ def roundness(lightness, weight, sigma):
     return cv2.GaussianBlur((t * t * (3 - 2 * t)).astype(np.float32), (0, 0), 0.5 * sigma)
 
 
-def smooth_skin_form(rgb, skin, faces, face_width, detail_sigma=None, reach=None):
+def smooth_skin_form(rgb, skin, faces, face_width, detail_sigma=None, reach=None, eps=FORM_EPS, reach_div=30.0,
+                     guard=FORM_GUARD, flatten=None):
     """Smoothing that keeps the face's form (8-bit RGB or floats 0-1 in, the same out):
     - the coarse unevenness a guided filter finds, as `guided` takes out, but in Lab (lightness and color apart) and
       with skin-only statistics (see masked_guided), so no dark halo from lashes, nostrils, lips or hair;
     - eased next to the eyes, nostrils and lips, whose shadows give the face its shape;
     - round dark spots (acne marks, small brown spots) faded whatever their contrast, which the guided filter keeps
       as edges; lines, contours and highlights are left alone, and so are the ears (only the face's oval counts).
-    Detail finer than `detail_sigma` (pores) is the photo's own. Worked out on the bounding box of `reach` (8-bit;
+    Detail finer than `detail_sigma` (pores) is the photo's own, unless `flatten` (a DEEP_TEXTURES entry) flattens
+    the low-contrast part of it too, as the deep layer brushed on by hand does. `eps`, `reach_div` (the guided
+    filter's reach as 1/n of the face width) and `guard` are the automatic layer's unless given (see DEEP_FORM).
+    Worked out on the bounding box of `reach` (8-bit;
     the skin by default, see Project.skin_reach for a layer brushed on by hand), whose values weigh the statistics;
     where it is zero the result is the photo itself, so nothing strange shows if a mask reveals it there."""
     deep = rgb.dtype != np.uint8
@@ -818,13 +837,13 @@ def smooth_skin_form(rgb, skin, faces, face_width, detail_sigma=None, reach=None
     lab = cv2.cvtColor(np.ascontiguousarray(photo[box]), cv2.COLOR_RGB2Lab)
     lightness, color = np.ascontiguousarray(lab[..., 0]), np.ascontiguousarray(lab[..., 1:])
     sigma = detail_sigma or max(1.5, face_width / 150.0)
-    radius = max(4, int(round(face_width / 30.0)))
+    radius = max(4, int(round(face_width / reach_div)))
     near = cv2.GaussianBlur(feature_mask(weight.shape, crop_faces).astype(np.float32) / 255.0, (0, 0),
                             max(1.0, face_width / 60.0))
-    ease = 1.0 - FORM_GUARD * near
+    ease = 1.0 - guard * near
     # The coarse unevenness, lightness and color, as the guided filter sees it on the skin alone.
-    smooth_l = masked_guided(lightness, lightness, weight, radius, FORM_EPS)
-    smooth_c = masked_guided(color, lightness, weight, radius, FORM_EPS)
+    smooth_l = masked_guided(lightness, lightness, weight, radius, eps)
+    smooth_c = masked_guided(color, lightness, weight, radius, eps)
     # The correction is blurred over the skin alone too (`inner`: the mask's solid part): beyond the skin the guided
     # filter predicts skin, so the residual there is hair or a collar against skin, tens of L*, and a plain blur
     # smeared it a few pixels into the skin as a light or dark fringe along the hairline, jaw and collar.
@@ -848,6 +867,22 @@ def smooth_skin_form(rgb, skin, faces, face_width, detail_sigma=None, reach=None
         lightness = lightness - dips * oval_where
         color_band = masked_blur(color, solid, edges[0]) - masked_blur(color, solid, edges[-1])
         color = color - color_band * (gate * oval_where)[..., None]  # the spot's color too, toward its surroundings
+    if flatten is not None:  # the deep layer: the texture left, where its contrast is low, flattened too
+        divisor, texture_eps, grain = flatten
+        reach_px = max(2, int(round(face_width / divisor)))
+        flat_l = masked_guided(lightness, lightness, weight, reach_px, texture_eps)
+        flat_c = masked_guided(color, lightness, weight, reach_px, texture_eps)
+        gone = lightness - flat_l
+        finest = gone - cv2.GaussianBlur(gone, (0, 0), max(0.7, face_width / 400.0))
+        care = 1.0 - DEEP_GUARD * near
+        lightness = lightness - (gone - grain * finest) * care
+        color = color - (color - flat_c) * care[..., None]
+        # Eyes, brows and lips with their margin (as the skin mask leaves them out) stay the photo's own, so a brush
+        # over them changes nothing; faded out over a fortieth of the face, as cut off at the mask's edge the evened
+        # skin next to the untouched lids showed a rim round each eye.
+        if crop_faces:  # from Vision's outlines, else ellipses placed in the face box
+            features = feature_mask(weight.shape, crop_faces, ("eyes", "mouth")).astype(np.float32) / 255.0
+            inner = inner * (1.0 - cv2.GaussianBlur(features, (0, 0), max(1.0, face_width / 40.0)))
     smoothed = cv2.cvtColor(np.dstack([lightness, color]).astype(np.float32), cv2.COLOR_Lab2RGB)
     keep = inner[..., None]  # outside the mask's solid part the layer is the photo itself: no fringe to reveal
     out[box] = np.clip(photo[box] * (1.0 - keep) + smoothed * keep, 0, 1)
@@ -3403,6 +3438,12 @@ def is_manual(name):
     return str(name).startswith(MANUAL_PREFIX) or MANUAL_MASK in str(name)
 
 
+def is_legacy_manual(name):
+    """Whether a smoothing layer brushed on by hand was made before the deep layer (DEEP_FORM): its name ends with the
+    words it had then, so --refresh makes it again as it was, at the depth the user brushed it for."""
+    return MANUAL_MASK in str(name)
+
+
 def skin_strength(args):
     """The strength the smoothing works at: --skin-strength, else --strength."""
     return args.strength if args.skin_strength is None else args.skin_strength
@@ -3500,7 +3541,7 @@ def refreshed_pixels(project, record, kind, below, args):
         texture = next((key for key, (_, label) in TEXTURES.items() if label in name), "natural")
         photo = deep_under(project, record) if is_deep(project, record) else None
         return smoothing_pixels(project, below if photo is None else photo, engine, texture, strength,
-                                manual=is_manual(name), deep=photo is not None)[0]
+                                manual=is_manual(name), deep=photo is not None, legacy=is_legacy_manual(name))[0]
     return np.asarray(eye_pixels(project, below))
 
 
@@ -3696,10 +3737,11 @@ def recorded_strength(name, default):
 SMOOTH_ENGINES = {"form": "保形 · 淡化痘印", "guided": "导向滤波", "bilateral": "双边滤波"}  # as layer names say them
 
 
-def smoothing_pixels(project, work, engine, texture, strength, manual=False, deep=False):
+def smoothing_pixels(project, work, engine, texture, strength, manual=False, deep=False, legacy=False):
     """The smoothing layer's pixels made from `work` (0-1): 8-bit, or floats 0-1 when `deep` (a 16-bit layer from
     the 16-bit photo), and how its name tells of the spots healed first. `manual`: for a layer brushed on by hand,
-    computed over all the people's skin (Project.skin_reach), not the face alone."""
+    computed over all the people's skin (Project.skin_reach), not the face alone, and with the form engine made deep
+    (DEEP_FORM), unless `legacy`: as such layers were made before."""
     mask, _ = project.skin()
     faces = project.faces()
     cleared = ""
@@ -3725,18 +3767,33 @@ def smoothing_pixels(project, work, engine, texture, strength, manual=False, dee
     else:
         sigma = fs_radius(project.width, project.height) * 150.0 / fraction
         radius = max(10.0, min(project.width, project.height) / 100.0)
+    if engine == "form" and manual and not legacy:
+        eps, reach_div, guard = DEEP_FORM
+        return smooth_skin_form(work8, mask, faces, face_width, sigma, reach=reach, eps=eps, reach_div=reach_div,
+                                guard=guard, flatten=DEEP_TEXTURES[texture]), cleared
     if engine == "form":
         return smooth_skin_form(work8, mask, faces, face_width, sigma, reach=reach), cleared
     return smooth_skin(work8, engine, sigma, radius), cleared
 
 
-MANUAL_MASK = "黑蒙版 · 画笔涂白处磨皮"  # how a manually brushed smoothing layer's name ends
+MANUAL_MASK = "黑蒙版 · 画笔涂白处磨皮"  # how a manually brushed smoothing layer's name ended before the deep layer
+MANUAL_DEEP = "黑蒙版 · 白画笔叠刷定深浅"  # ...and ends now (see DEEP_FORM)
 MANUAL_PREFIX = f"{SMOOTH}✋"           # ...and begins, so the kind survives a rename that keeps the emoji
+
+
+def smoothing_opacity(strength, manual, legacy=False):
+    """The smoothing layer's opacity: 88% at strength 1 on the skin mask; brushed on by hand (the deep layer), all of
+    it, the brush setting how much shows (light strength: 60%)."""
+    return round(min(1.0, strength if manual and not legacy else 0.88 * strength), 2)
 
 
 def smoothing_name(args, cleared, mask_label, strength, manual=False):
     return (f"{MANUAL_PREFIX if manual else SMOOTH} [DR5] 保边磨皮 · {SMOOTH_ENGINES[args.engine]}{cleared} · "
             f"{TEXTURES[args.texture][1]}{strength_note(strength)} ({mask_label})")
+
+
+def manual_label(legacy):
+    return MANUAL_MASK if legacy else MANUAL_DEEP
 
 
 def smoothing_manual(project, args):
@@ -3752,20 +3809,25 @@ def smoothing_manual(project, args):
 def module_delicious_skin(project, args):
     """The smoothing layer; run again on a project that has one of the same kind (skin mask, or brushed by hand),
     that layer is made again in place with this run's settings, its mask kept: a second click doesn't stack a
-    second layer, and a new strength or texture takes effect."""
+    second layer, and a new strength or texture takes effect. One brushed on by hand before the deep layer stays as
+    it was made (the user, 2026-12-01: "旧层保持不变吧，想换再删掉重跑"): deleted, the next run makes it deep."""
     manual = smoothing_manual(project, args)
     strength = skin_strength(args)
-    opacity = round(min(1.0, 0.88 * strength), 2)
     same = [r for r in project.layers if refreshed_kind(r) == SMOOTH and is_manual(r["name"]) == manual
             and whole_canvas(project, r)]
+    # Only the form engine has a deep layer: by hand, the others are made, named and refreshed as before.
+    legacy = manual and (getattr(args, "manual_legacy", False) or args.engine != "form"
+                         or bool(same and is_legacy_manual(same[-1]["name"])))
+    opacity = smoothing_opacity(strength, manual, legacy)
     if same:
         record = same[-1]
         photo = deep_under(project, record) if is_deep(project, record) else None
         smoothed, cleared = smoothing_pixels(project, project.composite_before(record) if photo is None else photo,
                                              args.engine, args.texture, strength, manual=manual,
-                                             deep=photo is not None)
-        label = MANUAL_MASK if manual else project.skin()[1]
-        remade(project, record, smoothed, "重做 · 保留蒙版 · 要换自动/手动蒙版先删掉这层",
+                                             deep=photo is not None, legacy=legacy)
+        label = manual_label(legacy) if manual else project.skin()[1]
+        remade(project, record, smoothed, "重做 · 保留蒙版 · 要换自动/手动蒙版先删掉这层" if not legacy or args.engine != "form"
+               else "旧版手动层，照旧重做 · 保留蒙版 · 要换成可刷深浅的深层先删掉这层",
                name=smoothing_name(args, cleared, label, strength, manual) + (" · 16 位" if is_deep(project, record) else ""),
                opacity=opacity)
         return
@@ -3774,9 +3836,9 @@ def module_delicious_skin(project, args):
     # heavy grading over the skin later finds no 8-bit steps in it.
     photo = deep_under(project)
     smoothed, cleared = smoothing_pixels(project, project.work() if photo is None else photo, args.engine, args.texture,
-                                         strength, manual=manual, deep=photo is not None)
-    if manual:  # DR5's manual smoothing: brushed on where it's wanted
-        layer_mask, alpha, mask_label = solid_mask(0), np.zeros(mask.shape, np.float32), MANUAL_MASK
+                                         strength, manual=manual, deep=photo is not None, legacy=legacy)
+    if manual:  # DR5's manual smoothing: brushed on where it's wanted, as deep as the brush makes it
+        layer_mask, alpha, mask_label = solid_mask(0), np.zeros(mask.shape, np.float32), manual_label(legacy)
     else:
         layer_mask, alpha = Image.fromarray(mask), mask.astype(np.float32) / 255.0 * opacity
     name = smoothing_name(args, cleared, mask_label, strength, manual)
@@ -4930,8 +4992,10 @@ def parse_args(argv):
                         help="0.1-2: scales the glow's and a look's opacity, and the smoothing unless --skin-strength "
                              "is given (default 1)")
     parser.add_argument("--skin-strength", type=float, default=None,
-                        help="0.1-2: the smoothing's own strength (its opacity, 0.88 at 1, and how readily it heals "
-                             "spots first), apart from --strength")
+                        help="0.1-2: the smoothing's own strength (its opacity: 0.88 at 1 on the skin mask, 1 brushed "
+                             "on by hand; and how readily it heals spots first), apart from --strength")
+    parser.add_argument("--manual-legacy", action="store_true", help=argparse.SUPPRESS)  # photocraft-retouch's
+    # --refresh of a layer brushed on by hand before the deep layer (is_legacy_manual): made again as it was
     parser.add_argument("--refresh", action="store_true",
                         help="recompute the snapshot layers that hide what is under them (smoothing, eye brilliance) in "
                              "place, from the project as it is now: after manual work under them, on the "
@@ -4939,9 +5003,10 @@ def parse_args(argv):
     parser.add_argument("--freq-sep", action="store_true", help="low/high frequency pair above the photo")
     # No `choices`: Python before 3.12 checks a bare flag's const against them, and the const has to be truthy.
     parser.add_argument("--delicious-skin", nargs="?", const="default", metavar="auto|manual",
-                        help="DR5-style texture-keeping skin smoothing (spots healed first), with a black mask to "
-                             "brush it on where wanted (as DR5's manual smoothing), or `auto`: masked to the skin "
-                             "found. Left unsaid, a project that has one kind keeps it")
+                        help="DR5-style skin smoothing (spots healed first), with a black mask to brush it on where "
+                             "wanted (as DR5's manual smoothing; made deep, so the brush sets how deep it goes), or "
+                             "`auto`: a gentler, texture-keeping layer masked to the skin found. Left unsaid, a "
+                             "project that has one kind keeps it")
     parser.add_argument("--sculpt", action="store_true",
                         help="3D sculpt: a live Tonal Contrast layer through a mask painted on the face's planes "
                              "(format 18+; a mid-frequency contrast pixel layer in a project before that)")

@@ -273,7 +273,7 @@ def suite_append(work, photo):
         ok("重做 · 保留蒙版" in out, "running the smoothing again redoes it in place")
         pc.open(target)
         skin = [layer for layer, _ in pc.nodes() if layer["name"].startswith("🔥")]
-        ok(len(skin) == 1 and abs(skin[0]["opacity"] - 0.53) < 0.01 and "力度 0.6" in skin[0]["name"],
+        ok(len(skin) == 1 and abs(skin[0]["opacity"] - 0.6) < 0.01 and "力度 0.6" in skin[0]["name"],
            f"…at the new strength: {round(skin[0]['opacity'] * 100) if skin else '?'}%")
         pc.close()
         skill(work, "--pcraft", target, "--sculpt", "--no-checks")

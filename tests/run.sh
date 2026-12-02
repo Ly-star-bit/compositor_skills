@@ -293,7 +293,7 @@ print('  ok: overview.jpg is one sheet, %dx%d' % im.size if im.size[0] == 1600 a
     lacks "no teeth layer in dr5 any more" grep 🦷 d.log
     build --comp d.comp --delicious-skin manual --neutral-gray --no-checks > d2.log 2>&1; want 0 $? "manual smoothing and neutral gray added to dr5"
     inside d.comp "...the manual smoothing on top of dr5's skin folder" 🧴 🔥 🔥
-    has "...with its black mask, marked by the ✋" grep -m1 "🔥✋.*黑蒙版 · 画笔涂白处磨皮" d2.log
+    has "...with its black mask, marked by the ✋" grep -m1 "🔥✋.*黑蒙版 · 白画笔叠刷定深浅" d2.log
     inside d.comp "...the neutral gray on top of its light folder" 🌓 🩶 ☀️ 🌑 🗿
     "$PY" -c "
 import json; p = 'd.comp/manifest.json'; m = json.load(open(p))
@@ -346,7 +346,7 @@ print(f"  {'ok' if abs(l['opacity'] - 0.53) < 0.011 and '力度 0.6' in l['name'
 EOF
     build --comp day.comp --delicious-skin manual --no-checks > manual2.log 2>&1; want 0 $? "a manual smoothing beside the automatic one"
     inside day.comp "...both in the skin folder, the manual one on top" 🧴 🔥 🔥
-    has "...with its black mask" grep -m1 "黑蒙版 · 画笔涂白处磨皮" manual2.log
+    has "...with its black mask" grep -m1 "黑蒙版 · 白画笔叠刷定深浅" manual2.log
     build --init "$PHOTO" --comp w.comp --preset dr5 --without grain --without sculpt --no-checks > w.log 2>&1; want 0 $? "--without"
     lacks "...leaves the grain and the sculpt out" grep -E "🎞️|🗿" w.log
     build --init "$PHOTO" --comp n.comp --freq-sep --delicious-skin --no-checks > /dev/null 2>&1
@@ -384,7 +384,61 @@ layer = next(l for l in m["layers"] if l["name"].startswith("🔥"))
 mask = np.asarray(Image.open(f"m.comp/images/{layer['maskFile']}").convert("L"))
 print("  ok: ...a black mask, so nothing shows until it is brushed in" if mask.max() == 0 and layer.get("maskEnabled", True)
       else f"  BAD: manual mask max {mask.max()}, enabled {layer.get('maskEnabled')}")
-print(f"  ok: ...at the usual opacity ({layer['opacity']})" if abs(layer["opacity"] - 0.88) < 0.01 else f"  BAD: opacity {layer['opacity']}")
+print(f"  ok: ...at full opacity, the brush setting how much shows ({layer['opacity']})" if layer["opacity"] == 1
+      else f"  BAD: opacity {layer['opacity']}")
+EOF
+    build --init "$PHOTO" --comp ma.comp --delicious-skin auto --no-checks > /dev/null 2>&1
+    "$PY" - "$S" <<'EOF'
+# The layer brushed on by hand is deep: at full white it takes out far more of the fine texture than the automatic one,
+# and leaves eyes and lips as they are.
+import os, sys, numpy as np, cv2
+from PIL import Image
+sys.path.insert(0, os.path.dirname(sys.argv[1])); import retouch_builder as rb
+p = rb.Project.open("m.comp")
+def layer(comp):
+    q = rb.Project.open(comp); l = next(l for l in q.layers if l["name"].startswith("🔥"))
+    return np.asarray(Image.open(f"{comp}/images/{l['imageFile']}").convert("RGB")).astype(np.float32), l["opacity"]
+photo = p.base_rgb().astype(np.float32)
+fw = p.face_width(); faces = rb.landmark_faces(p.faces())
+skin = np.minimum(p.skin()[0], p.skin_reach())
+grow = int(fw / 12) | 1
+away = cv2.dilate(rb.feature_mask(skin.shape, faces), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow))) == 0
+region = (skin > 230) & away
+def fine(x):
+    g = cv2.cvtColor(np.clip(x + 0.5, 0, 255).astype(np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    return (g - cv2.GaussianBlur(g, (0, 0), max(1.0, fw / 80)))[region].std()
+kept = {}
+for comp in ("m.comp", "ma.comp"):
+    pixels, opacity = layer(comp)
+    kept[comp] = fine(photo + opacity * (pixels - photo)) / fine(photo)
+print(f"  {'ok' if kept['m.comp'] < 0.85 * kept['ma.comp'] else 'BAD'}: at full white it keeps far less of the fine texture "
+      f"than the automatic layer ({kept['m.comp'] * 100:.0f}% against {kept['ma.comp'] * 100:.0f}%)")
+pixels, _ = layer("m.comp")
+diff = np.abs(pixels - photo).max(axis=-1)
+for part, names in (("eye openings", ("leftEye", "rightEye")), ("lips", ("outerLips",))):
+    mask = np.zeros(diff.shape, np.uint8)
+    for face in faces:
+        for name in names:
+            rb._fill(mask, face.marks[name])
+    print(f"  {'ok' if diff[mask > 0].max() <= 4 else 'BAD'}: ...and leaves the {part} as they are (max {diff[mask > 0].max():.0f} levels)")
+EOF
+    build --init "$PHOTO" --comp mnv.comp --delicious-skin manual --no-vision --no-checks > /dev/null 2>&1
+    "$PY" - "$S" <<'EOF'
+# Without Vision's landmarks the deep layer still leaves eyes and lips alone (the feature ellipses in the face box).
+import os, sys, numpy as np
+from PIL import Image
+sys.path.insert(0, os.path.dirname(sys.argv[1])); import retouch_builder as rb
+faces = rb.landmark_faces(rb.Project.open("m.comp").faces())  # measured where Vision sees them on the same photo
+p = rb.Project.open("mnv.comp")
+l = next(l for l in p.layers if l["name"].startswith("🔥"))
+diff = np.abs(np.asarray(Image.open(f"mnv.comp/images/{l['imageFile']}").convert("RGB")).astype(int)
+              - p.base_rgb().astype(int)).max(axis=-1)
+mask = np.zeros(diff.shape, np.uint8)
+for face in faces:
+    for name in ("leftEye", "rightEye", "outerLips"):
+        rb._fill(mask, face.marks[name])
+print(f"  {'ok' if diff[mask > 0].max() <= 4 else 'BAD'}: ...and so does one made without Vision "
+      f"(eyes and lips: max {diff[mask > 0].max()} levels)")
 EOF
     build --init "$PHOTO" --comp g.comp --delicious-skin --engine guided --no-checks > g.log 2>&1; want 0 $? "--engine guided"
     has "...the earlier engine" grep -m1 "保边磨皮 · 导向滤波" g.log
@@ -786,10 +840,47 @@ same = all(np.array_equal(*(np.asarray(Image.open(f"{c}/images/{l['imageFile']}"
            for l in m["layers"] if l["name"].startswith("🔥"))
 print("  ok: ...recomputed at that strength and texture (the same pixels)" if same else "  BAD: recomputed with other settings")
 EOF
+    build --init "$PHOTO" --comp hand.comp --delicious-skin manual --no-checks > /dev/null 2>&1
+    build --init "$PHOTO" --comp old.comp --delicious-skin manual --manual-legacy --no-checks > /dev/null 2>&1
+    [ "$(stack old.comp | grep -c '黑蒙版 · 画笔涂白处磨皮')" = 1 ] && echo "  ok: --manual-legacy makes the layer from before the deep one, named as then" \
+        || echo "  BAD: --manual-legacy's layer isn't named as before"
+    cp -R hand.comp hand0.comp && cp -R old.comp old0.comp
+    build --comp hand.comp --refresh --no-checks > /dev/null 2>&1; want 0 $? "--refresh of a deep layer brushed on by hand"
+    build --comp old.comp --refresh --no-checks > /dev/null 2>&1; want 0 $? "--refresh of one brushed on before the deep layer"
+    "$PY" - <<'EOF'
+import json, numpy as np
+from PIL import Image
+def smoothing(comp):
+    m = json.load(open(f"{comp}/manifest.json")); l = next(l for l in m["layers"] if l["name"].startswith("🔥"))
+    return np.asarray(Image.open(f"{comp}/images/{l['imageFile']}")).astype(int), l["opacity"]
+for comp, what in (("hand", "the deep layer"), ("old", "the one from before, not made deep")):
+    (a, oa), (b, ob) = smoothing(f"{comp}0.comp"), smoothing(f"{comp}.comp")
+    print(f"  {'ok' if np.array_equal(a, b) and oa == ob else 'BAD'}: ...{what} comes back as it was made "
+          f"(max difference {np.abs(a - b).max()}, opacity {oa} -> {ob})")
+(a, oa), (b, ob) = smoothing("hand.comp"), smoothing("old.comp")
+print(f"  {'ok' if oa == 1 and ob == 0.88 and np.abs(a - b).max() > 10 else 'BAD'}: the two differ "
+      f"(opacity {oa} and {ob}, max difference {np.abs(a - b).max()})")
+EOF
+    build --comp old.comp --delicious-skin manual --no-checks > old2.log 2>&1; want 0 $? "--delicious-skin manual again on a layer from before the deep one"
+    has "...says it stays as it was, and how to make it deep" grep -m1 "旧版手动层.*先删掉这层" old2.log
+    build --comp hand.comp --delicious-skin manual --no-checks > /dev/null 2>&1; want 0 $? "--delicious-skin manual again on a deep layer"
+    "$PY" - <<'EOF'
+import json, numpy as np
+from PIL import Image
+def smoothing(comp):
+    m = json.load(open(f"{comp}/manifest.json")); l = next(l for l in m["layers"] if l["name"].startswith("🔥"))
+    return np.asarray(Image.open(f"{comp}/images/{l['imageFile']}")).astype(int), l["opacity"], l["name"]
+(a, oa, na), (b, ob, nb) = smoothing("old0.comp"), smoothing("old.comp")
+print(f"  {'ok' if np.array_equal(a, b) and oa == ob and na == nb else 'BAD'}: ...the old layer stays as it was made "
+      f"(max difference {np.abs(a - b).max()}, opacity {oa} -> {ob}, name kept: {na == nb})")
+(a, oa, na), (b, ob, nb) = smoothing("hand0.comp"), smoothing("hand.comp")
+print(f"  {'ok' if np.array_equal(a, b) and ob == 1 and na == nb else 'BAD'}: ...and the deep one stays deep "
+      f"(max difference {np.abs(a - b).max()}, opacity {ob})")
+EOF
     cp -R r0.comp legacy.comp && flatten legacy.comp
     build --comp legacy.comp --refresh > legacy.log 2>&1; want 0 $? "--refresh on a project from before the folders"
     [ "$(grep -c '(重算)' legacy.log)" = 2 ] && echo "  ok: ...the same two recomputed" || echo "  BAD: $(grep -c '(重算)' legacy.log)"
-    validate r.comp e.comp manual.comp n.comp s.comp legacy.comp
+    validate r.comp e.comp manual.comp n.comp s.comp legacy.comp hand.comp old.comp
 }
 
 suite_vision() {  # Apple Vision, and every way of doing without it
