@@ -751,12 +751,18 @@ TEXTURES = {"natural": (150.0, "保留毛孔"), "soft": (200.0, "质感柔和"),
 # deep layer: the form smoothing with a looser edge (eps), a wider reach and more care next to the features
 # (DEEP_FORM), then a guided filter over what is left flattens the low-contrast texture (DEEP_TEXTURES: its reach as
 # 1/n of the face width, its eps in L* squared, the share of the finest grain that stays), easing off next to eyes,
-# nostrils and lips (DEEP_GUARD); eyes, brows and lips stay the photo's own, faded in over 1/40 of the face. At full
-# white with `natural`: 49-65% of the grain and 53-79% of the texture kept, blotches 77-83% (auto: 83-89%); inside
-# the eye openings and lips at most 3 levels changed; the lash line, nostrils and the smile lines' shape kept.
+# nostrils and lips (DEEP_GUARD); eyes, brows and lips stay the photo's own, faded in over 1/40 of the face. The first
+# deep layer (2026-12-01: eps 25 at 1/100, half the finest grain back, DEEP_GUARD 0.7) still showed grain at full
+# white (the user, the same day: "不够光滑，刷满白还是有颗粒感"): on a typical spot of skin away from the features 39-56%
+# of the grain stayed, and more next to the nose and under the eyes. Now, at full white, typical spot, six test
+# portraits: `natural` keeps 18-37% of the grain and 17-24% of the texture (soft 14-34% and 15-21%, smooth 10-33%
+# and 15-20%), next to the features 28-44%; brushed to half white about 60% of the grain stays, about the first deep
+# layer's full white. Eyes, eyeshadow, lashes, brows, lips, moles, nostrils and the smile lines' shape stay.
 DEEP_FORM = (400.0, 25.0, 0.6)  # eps (L* squared), reach (1/n of the face width), guard next to the features
-DEEP_TEXTURES = {"natural": (100.0, 25.0, 0.5), "soft": (80.0, 50.0, 0.4), "smooth": (60.0, 64.0, 0.3)}
-DEEP_GUARD = 0.7
+DEEP_TEXTURES = {"natural": (60.0, 150.0, 0.15), "soft": (50.0, 250.0, 0.1), "smooth": (40.0, 400.0, 0.05)}
+DEEP_GUARD = 0.3
+DEEP_GUARD_GUESSED = 0.7  # ...when the features are ellipses in the face box, not Vision's outlines
+GUESSED_MARGIN = 0.03     # ...and how much those are grown, as a share of the face width
 
 
 def masked_guided(p, guide, weight, radius, eps):
@@ -874,14 +880,22 @@ def smooth_skin_form(rgb, skin, faces, face_width, detail_sigma=None, reach=None
         flat_c = masked_guided(color, lightness, weight, reach_px, texture_eps)
         gone = lightness - flat_l
         finest = gone - cv2.GaussianBlur(gone, (0, 0), max(0.7, face_width / 400.0))
-        care = 1.0 - DEEP_GUARD * near
+        # Without Vision's outlines the features are ellipses placed in the face box, which miss a lip corner or the
+        # end of an eye on some faces: there the care next to them stays as wide as the first deep layer's, and the
+        # features kept whole are grown by GUESSED_MARGIN of the face.
+        marked = any(getattr(face, "marks", None) for face in crop_faces)
+        care = 1.0 - (DEEP_GUARD if marked else DEEP_GUARD_GUESSED) * near
         lightness = lightness - (gone - grain * finest) * care
         color = color - (color - flat_c) * care[..., None]
         # Eyes, brows and lips with their margin (as the skin mask leaves them out) stay the photo's own, so a brush
         # over them changes nothing; faded out over a fortieth of the face, as cut off at the mask's edge the evened
         # skin next to the untouched lids showed a rim round each eye.
         if crop_faces:  # from Vision's outlines, else ellipses placed in the face box
-            features = feature_mask(weight.shape, crop_faces, ("eyes", "mouth")).astype(np.float32) / 255.0
+            features = feature_mask(weight.shape, crop_faces, ("eyes", "mouth"))
+            if not marked:
+                grow = max(3, int(face_width * GUESSED_MARGIN)) | 1
+                features = cv2.dilate(features, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow)))
+            features = features.astype(np.float32) / 255.0
             inner = inner * (1.0 - cv2.GaussianBlur(features, (0, 0), max(1.0, face_width / 40.0)))
     smoothed = cv2.cvtColor(np.dstack([lightness, color]).astype(np.float32), cv2.COLOR_Lab2RGB)
     keep = inner[..., None]  # outside the mask's solid part the layer is the photo itself: no fringe to reveal
