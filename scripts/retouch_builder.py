@@ -751,15 +751,24 @@ TEXTURES = {"natural": (150.0, "保留毛孔"), "soft": (200.0, "质感柔和"),
 # were a blur inside a cut-out mask (2026-12-02): no pores; smile lines, eye bags and crow's feet gone; ears melted;
 # beard and stubble wiped but for a ragged rim; hair wisps cut off at a scalloped hairline; the brightest skin 1-5 L*
 # darker and the face's light-to-dark range 5-16% smaller; anything under 1/60 of the face 84-93% gone whatever its
-# contrast. This one works as the controls of DR5's own 完美皮肤 (纹理, 半径, 阈值, 强度) suggest it does (its recipe
-# is not published, and it was never compared to the plug-in's output): what is under a contrast threshold is
-# flattened, what is over it stays whole, and pores are given back. See smooth_under. On seven portraits at full
-# white with `natural`: 28-47% of the pore grain kept on a typical spot of skin; the brightest skin within 1.5 L* and
+# contrast. This one flattens what is under a contrast threshold, leaves what is over it whole, and gives pores
+# back (see smooth_under). It is this tool's own recipe, never compared to the plug-in's output: DR5's is not
+# published (its vendor says only that the filter radii come from the size of the face, that the effect is built of
+# sub-layers with masks, and that texture has a control of its own). A first note here credited four controls (纹理,
+# 半径, 阈值, 强度) to DR5's 完美皮肤 and inferred a threshold blur from them: they are its Local and Surface
+# Smoother's.
+# The pores given back were a quarter and less at first (the user had called the first deep layer grainy): at full
+# white the skin was flat at 1:1 and the three textures looked alike. Shown their own photo at full white with a
+# quarter, a half and all of the pores (2026-12-02), the user picked all as the one like DR5 in Photoshop, so
+# `natural` gives all back, `soft` half, `smooth` a quarter. At `natural` a noisy photo's grain comes back with the
+# pores: `soft` or `smooth` for those. On seven portraits at full white with `natural`, on a typical spot of skin:
+# 62-98% of the pore grain kept (the least on small faces), 45-61% of the roughness a size up from the pores (the
+# automatic layer on three of them: 85-89%), 37-57% of the patches; the brightest skin within 1.5 L* and
 # the light-to-dark range within 5%; hairline, wisps, beard, ears, deep folds and moles stay; no hard border. A soft
 # patch added to the skin goes by its size, whatever its strength (what keeps a thing is a sharp edge or a broad
 # shape, not contrast alone): three quarters of one 1/40-1/30 of the face across, 60-67% at 1/17, 40-49% at 1/11, a
 # quarter at 1/7. So shallow lines and soft marks fade, as they should.
-DEEP_PORES = {"natural": 0.25, "soft": 0.12, "smooth": 0.03}  # --texture: the share of the pores given back
+DEEP_PORES = {"natural": 1.0, "soft": 0.5, "smooth": 0.25}  # --texture: the share of the pores given back
 DEEP_BASE = 32.0        # the smooth base's blur as 1/n of the face width: how large a patch still goes
 DEEP_FORM = 12.0        # ...and nothing coarser than this 1/n of the face changes: the face's light and shade
 DEEP_THIN = (3.5, 2.2)  # a thin thing stands out from this many L* of fine detail, or this many times the skin's own
