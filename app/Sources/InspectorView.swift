@@ -224,7 +224,7 @@ struct InspectorView: View {
                 }
             }
             Text(studio.settings.smoothingMask == .manual
-                 ? "刷满白时：自然也已经很光滑，只留一点最细的颗粒；柔和更平；光滑最平，接近磨皮滤镜"
+                 ? "刷满白时留多少毛孔：自然留一些，柔和更少，光滑几乎不留。发丝、胡子、皱纹、痣不会被抹掉"
                  : "自然：毛孔几乎全留；柔和：接近 DR5 插件的细腻；光滑：更精致")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }

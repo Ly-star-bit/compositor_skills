@@ -404,15 +404,16 @@ skin = np.minimum(p.skin()[0], p.skin_reach())
 grow = int(fw / 12) | 1
 away = cv2.dilate(rb.feature_mask(skin.shape, faces), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow))) == 0
 region = (skin > 230) & away
-def fine(x):
+def fine(x):  # on a typical spot of skin (the median): what stands out of the skin, which stays, rules a standard deviation
     g = cv2.cvtColor(np.clip(x + 0.5, 0, 255).astype(np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
-    return (g - cv2.GaussianBlur(g, (0, 0), max(1.0, fw / 80)))[region].std()
+    d = (g - cv2.GaussianBlur(g, (0, 0), max(1.0, fw / 80)))[region]
+    return np.median(np.abs(d - np.median(d)))
 kept = {}
 for comp in ("m.comp", "ma.comp"):
     pixels, opacity = layer(comp)
     kept[comp] = fine(photo + opacity * (pixels - photo)) / fine(photo)
-print(f"  {'ok' if kept['m.comp'] < 0.85 * kept['ma.comp'] else 'BAD'}: at full white it keeps far less of the fine texture "
-      f"than the automatic layer ({kept['m.comp'] * 100:.0f}% against {kept['ma.comp'] * 100:.0f}%)")
+print(f"  {'ok' if kept['m.comp'] < 0.6 * kept['ma.comp'] else 'BAD'}: at full white it keeps far less of the fine texture "
+      f"than the automatic layer ({kept['m.comp'] * 100:.0f}% against {kept['ma.comp'] * 100:.0f}% on a typical spot of skin)")
 pixels, _ = layer("m.comp")
 diff = np.abs(pixels - photo).max(axis=-1)
 for part, names in (("eye openings", ("leftEye", "rightEye")), ("lips", ("outerLips",))):
@@ -439,6 +440,66 @@ for face in faces:
         rb._fill(mask, face.marks[name])
 print(f"  {'ok' if diff[mask > 0].max() <= 4 else 'BAD'}: ...and so does one made without Vision "
       f"(eyes and lips: max {diff[mask > 0].max()} levels)")
+EOF
+    build --init "$DATA/jsc2007e036047.jpg" --comp beard.comp --delicious-skin manual --no-checks > /dev/null 2>&1; want 0 $? "the deep layer on a bearded man"
+    build --init "$DATA/jsc2014e037863.jpg" --comp wisps.comp --delicious-skin manual --no-checks > /dev/null 2>&1; want 0 $? "...and on a woman with wisps of hair over the forehead"
+    "$PY" - "$S" <<'EOF'
+# The deep layer at full white, on whole faces (2026-12-02: its first two versions were a blur inside a cut-out mask,
+# and a cheek crop of one photo with texture numbers did not show it). A typical spot of skin is smooth; what stands
+# out of the skin (hairs, stubble, folds, moles) is as it was; the face's light and shade stay; the layer comes in
+# gradually inside the mask's edge.
+import os, sys, numpy as np, cv2
+from PIL import Image
+sys.path.insert(0, os.path.dirname(sys.argv[1])); import retouch_builder as rb
+G = lambda a, s: cv2.GaussianBlur(a, (0, 0), s)
+lab = lambda x: cv2.cvtColor(np.ascontiguousarray(x, np.float32) / 255.0, cv2.COLOR_RGB2Lab)[..., 0]
+mad = lambda a: float(np.median(np.abs(a - np.median(a))))
+def where(p):
+    fw = p.face_width(); faces = rb.landmark_faces(p.faces()) or p.faces()
+    reach = p.skin_reach(); skin = np.minimum(p.skin()[0], reach)
+    grow = int(fw / 12) | 1
+    feats = cv2.dilate(rb.feature_mask(skin.shape, faces), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow))) > 0
+    x, y, w, h = [int(v) for v in max(p.faces(), key=lambda f: f[2])]
+    box = np.zeros(skin.shape, bool); box[y:y + h, x:x + w] = True
+    inside = cv2.distanceTransform((reach >= 128).astype(np.uint8), cv2.DIST_L2, 3)
+    return fw, (skin > 230) & ~feats & box, feats, inside
+def pores_kept(L0, L1, fw, region):
+    return mad((L1 - G(L1, max(0.7, fw / 400)))[region]) / mad((L0 - G(L0, max(0.7, fw / 400)))[region])
+for comp, who in (("m.comp", "a freckled woman"), ("beard.comp", "a bearded man"), ("wisps.comp", "wisps over the forehead")):
+    p = rb.Project.open(comp); l = next(l for l in p.layers if l["name"].startswith("🔥"))
+    layer = np.asarray(Image.open(f"{comp}/images/{l['imageFile']}").convert("RGB")).astype(np.float32)
+    photo = p.base_rgb().astype(np.float32)
+    fw, region, feats, inside = where(p)
+    L0, L1 = lab(photo), lab(layer)
+    kept = pores_kept(L0, L1, fw, region)
+    print(f"  {'ok' if kept <= 0.55 else 'BAD'}: {who}: a typical spot of skin keeps {kept * 100:.0f}% of its pore grain at full white")
+    strong = (np.abs(L0 - G(L0, max(1.5, fw / 100))) > 7) & (inside > fw / 16) & ~feats  # hairs, stubble, folds, moles
+    change = np.abs(L1 - L0)[strong]
+    print(f"  {'ok' if strong.sum() > 100 and (change < 3).mean() >= 0.65 and np.median(change) <= 2 else 'BAD'}: ...what stands out of "
+          f"the skin stays ({strong.sum()} px: {(change < 3).mean() * 100:.0f}% within 3 L*, median change {np.median(change):.1f})")
+    B0, B1 = G(L0, fw / 80), G(L1, fw / 80)
+    top = B0[region] >= np.percentile(B0[region], 98)
+    drop = float(B1[region][top].mean() - B0[region][top].mean())
+    spread = lambda B: np.percentile(B[region], 98) - np.percentile(B[region], 2)
+    change = 100 * (spread(B1) / spread(B0) - 1)
+    print(f"  {'ok' if drop >= -2.2 and change >= -6 else 'BAD'}: ...the face's light and shade stay (the brightest skin {drop:+.1f} L*, "
+          f"the light-to-dark range {change:+.0f}%)")
+    diff = np.abs(layer - photo).max(axis=-1)
+    edge, deep = (inside > 0) & (inside <= max(2.0, fw / 160)), (inside > fw / 8) & ~feats
+    print(f"  {'ok' if diff[edge].mean() <= 1.0 and diff[deep].mean() > 2.0 else 'BAD'}: ...no cut-out edge: just inside the mask's edge the "
+          f"layer differs by {diff[edge].mean():.2f} levels, deep inside by {diff[deep].mean():.1f}")
+# --texture: how much of the pores comes back; a noisy photo is still smoothed
+p = rb.Project.open("m.comp"); fw, region, feats, inside = where(p)
+work = np.ascontiguousarray(np.asarray(p.work(), np.float32))
+def made(source, texture="natural"):
+    out, _ = rb.smoothing_pixels(rb.Project.open("m.comp"), source, "form", texture, 1.0, manual=True)
+    return out.astype(np.float32) if out.dtype == np.uint8 else out * 255.0
+kept = {t: pores_kept(lab(work * 255), lab(made(work, t)), fw, region) for t in ("natural", "soft", "smooth")}
+print(f"  {'ok' if kept['natural'] > kept['soft'] > kept['smooth'] and kept["smooth"] < 0.2 else 'BAD'}: --texture natural, soft, smooth "
+      f"keep {kept['natural'] * 100:.0f}%, {kept['soft'] * 100:.0f}%, {kept['smooth'] * 100:.0f}% of the pore grain")
+noisy = np.clip(work + np.random.default_rng(5).standard_normal(work.shape).astype(np.float32) * 9 / 255, 0, 1)
+kept = pores_kept(lab(noisy * 255), lab(made(noisy)), fw, region)
+print(f"  {'ok' if kept <= 0.65 else 'BAD'}: a noisy photo (9 levels of noise added) is still smoothed ({kept * 100:.0f}% of its grain kept)")
 EOF
     build --init "$PHOTO" --comp g.comp --delicious-skin --engine guided --no-checks > g.log 2>&1; want 0 $? "--engine guided"
     has "...the earlier engine" grep -m1 "保边磨皮 · 导向滤波" g.log
@@ -579,7 +640,7 @@ EOF
         build --init strong.jpg --comp "s$s.comp" --delicious-skin --strength $s --no-checks 2>&1 | grep -oE "祛痘 [0-9]+ 处" | head -1 | sed "s/^/  strength $s: /"
     done
     has "a strength other than 1 is in the layer name" grep -m1 "力度 0.5" <(stack s0.5.comp)
-    validate a.comp d.comp day.comp st.comp w.comp n.comp m.comp g.comp t.comp s0.5.comp s1.5.comp observelook.comp bw_*.comp
+    validate a.comp d.comp day.comp st.comp w.comp n.comp m.comp beard.comp wisps.comp g.comp t.comp s0.5.comp s1.5.comp observelook.comp bw_*.comp
 }
 
 suite_folders() {  # projects from before the folders, a hidden folder, and folders not changing the picture

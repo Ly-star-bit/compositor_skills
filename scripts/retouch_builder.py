@@ -745,24 +745,81 @@ SPOT_LIMIT = 40.0     # a round dip deeper than this (L*, half of it at full str
 # features. On faces under ~400 px wide the floor makes soft and smooth nearly the same.
 TEXTURES = {"natural": (150.0, "保留毛孔"), "soft": (200.0, "质感柔和"), "smooth": (260.0, "质感光滑")}
 # The smoothing brushed on by hand is made deep, so the brush sets how much of it shows, from nothing to porcelain, as
-# with DR5 in Photoshop (the user, 2026-12-01: "使用白色画笔可以自己确定磨皮的深浅"). At full white it used to be the
-# automatic layer, which keeps 95-99% of the grain finer than 1/400 of the face and 79-89% of the texture up to 1/80
-# (four test portraits, on the skin away from the features), so no amount of brushing went past "barely changed". The
-# deep layer: the form smoothing with a looser edge (eps), a wider reach and more care next to the features
-# (DEEP_FORM), then a guided filter over what is left flattens the low-contrast texture (DEEP_TEXTURES: its reach as
-# 1/n of the face width, its eps in L* squared, the share of the finest grain that stays), easing off next to eyes,
-# nostrils and lips (DEEP_GUARD); eyes, brows and lips stay the photo's own, faded in over 1/40 of the face. The first
-# deep layer (2026-12-01: eps 25 at 1/100, half the finest grain back, DEEP_GUARD 0.7) still showed grain at full
-# white (the user, the same day: "不够光滑，刷满白还是有颗粒感"): on a typical spot of skin away from the features 39-56%
-# of the grain stayed, and more next to the nose and under the eyes. Now, at full white, typical spot, six test
-# portraits: `natural` keeps 18-37% of the grain and 17-24% of the texture (soft 14-34% and 15-21%, smooth 10-33%
-# and 15-20%), next to the features 28-44%; brushed to half white about 60% of the grain stays, about the first deep
-# layer's full white. Eyes, eyeshadow, lashes, brows, lips, moles, nostrils and the smile lines' shape stay.
-DEEP_FORM = (400.0, 25.0, 0.6)  # eps (L* squared), reach (1/n of the face width), guard next to the features
-DEEP_TEXTURES = {"natural": (60.0, 150.0, 0.15), "soft": (50.0, 250.0, 0.1), "smooth": (40.0, 400.0, 0.05)}
-DEEP_GUARD = 0.3
+# with DR5 in Photoshop (the user, 2026-12-01: "使用白色画笔可以自己确定磨皮的深浅"); at full white it used to be the
+# automatic layer, which no amount of brushing took past "barely changed". The first two deep layers (2026-12-01)
+# got their depth from the strength of an edge-keeping blur, and at full white, on whole faces of different people,
+# were a blur inside a cut-out mask (2026-12-02): no pores; smile lines, eye bags and crow's feet gone; ears melted;
+# beard and stubble wiped but for a ragged rim; hair wisps cut off at a scalloped hairline; the brightest skin 1-5 L*
+# darker and the face's light-to-dark range 5-16% smaller; anything under 1/60 of the face 84-93% gone whatever its
+# contrast. This one works as the controls of DR5's own 完美皮肤 (纹理, 半径, 阈值, 强度) suggest it does (its recipe
+# is not published, and it was never compared to the plug-in's output): what is under a contrast threshold is
+# flattened, what is over it stays whole, and pores are given back. See smooth_under. On seven portraits at full
+# white with `natural`: 28-47% of the pore grain kept on a typical spot of skin; the brightest skin within 1.5 L* and
+# the light-to-dark range within 5%; hairline, wisps, beard, ears, deep folds and moles stay; no hard border. A soft
+# patch added to the skin goes by its size, whatever its strength (what keeps a thing is a sharp edge or a broad
+# shape, not contrast alone): three quarters of one 1/40-1/30 of the face across, 60-67% at 1/17, 40-49% at 1/11, a
+# quarter at 1/7. So shallow lines and soft marks fade, as they should.
+DEEP_PORES = {"natural": 0.25, "soft": 0.12, "smooth": 0.03}  # --texture: the share of the pores given back
+DEEP_BASE = 32.0        # the smooth base's blur as 1/n of the face width: how large a patch still goes
+DEEP_FORM = 12.0        # ...and nothing coarser than this 1/n of the face changes: the face's light and shade
+DEEP_THIN = (3.5, 2.2)  # a thin thing stands out from this many L* of fine detail, or this many times the skin's own
+DEEP_BROAD = 3.0        # a broad difference of this many L* keeps half of itself, a weaker one less, a stronger more
+DEEP_GLINT = 0.6        # a bright speck counts this much of a dark one: glints on oily skin are not kept as hairs are
+DEEP_GUARD = 0.5        # next to eyes, nose and mouth those thresholds come down by this share: their shadows stay
 DEEP_GUARD_GUESSED = 0.7  # ...when the features are ellipses in the face box, not Vision's outlines
 GUESSED_MARGIN = 0.03     # ...and how much those are grown, as a share of the face width
+
+
+def smooth_under(lightness, color, weight, judge, ease, face_width, pores):
+    """Lightness and color (Lab, float) flattened as the deep layer does: the skin is replaced by a smooth base worked
+    out from the skin alone (`weight`, 0-1) and from under whatever stands out of it, and what stands out keeps its
+    difference from that base, so it sits on the evened skin as it sat on the uneven one.
+    - Thin things (hairs, stubble, creases, moles, the edge of a feature) keep all of it. They are told on the fine
+      part of the difference, against this skin's own grain (`judge`: where to read it, the face's skin), so a noisy
+      photo is still smoothed; a weaker part counts only beside a strong one (a hair's faint end, a crease fading
+      out), so a line stays whole or fades along its length and weak marks on their own go.
+    - Broad ones (folds, shadows, highlights) keep their shape, the difference with the grain smoothed out of it, by
+      a smooth weight (DEEP_BROAD): a cut-off, however soft, drew its own outline round the nose's highlight.
+    - Nothing coarser than 1/DEEP_FORM of the face changes, and `pores` of the finest texture taken is given back.
+    `ease` (1 or an array) lowers the thresholds next to the features. All of it is blurs and sums: no steps."""
+    fw = float(face_width)
+    blur = lambda x, sigma: cv2.GaussianBlur(x, (0, 0), sigma)
+    ramp = lambda x: (lambda t: t * t * (3 - 2 * t))(np.clip(x, 0, 1))
+    base_sigma, form_sigma, pore_sigma = max(2.0, fw / DEEP_BASE), fw / DEEP_FORM, max(0.7, fw / 300.0)
+    near_sigma, thin_sigma, grain_sigma, shape_sigma = max(0.8, fw / 400.0), max(1.5, fw / 100.0), max(1.0, fw / 150.0), \
+        max(1.5, fw / 45.0)
+    fine = (lightness - blur(lightness, max(1.2, fw / 120.0)))[::2, ::2][judge[::2, ::2] > 0.5]
+    typical = 1.4826 * float(np.median(np.abs(fine))) if fine.size else 1.0
+    floor, times = DEEP_THIN
+    thin_from, half = max(floor, times * typical) * ease, DEEP_BROAD * ease
+
+    def base(w):
+        support = np.maximum(gaussian(w, base_sigma), 1e-4)
+        return gaussian(lightness * w, base_sigma) / support, gaussian(color * w[..., None], base_sigma) / support[..., None]
+
+    def stands_out(dl, dc):
+        tl, tc = dl - gaussian(dl, thin_sigma), dc - gaussian(dc, thin_sigma)
+        strength = np.sqrt(tl * tl + (tc * tc).sum(axis=-1))
+        thin = blur(strength * np.where(tl > 0, DEEP_GLINT, 1.0).astype(np.float32), near_sigma)
+        core = ramp((thin - thin_from) / thin_from)
+        beside = np.clip(3.0 * blur(core, 4.0 * near_sigma), 0, 1)
+        thin = np.maximum(core, ramp((thin - 0.5 * thin_from) / (0.5 * thin_from)) * beside)
+        thin = np.maximum(thin, blur(thin, 2.0 * near_sigma))
+        sl, sc = gaussian(dl, grain_sigma), gaussian(dc, grain_sigma)
+        strength = sl * sl + (sc * sc).sum(axis=-1)
+        return thin, strength / (strength + half * half)
+
+    w = np.maximum(weight, 1e-3)
+    base_l, base_c = base(w)
+    thin, broad = stands_out(lightness - base_l, color - base_c)
+    base_l, base_c = base(w * (1.0 - np.maximum(thin, broad)) + 1e-3)  # ...and now from under what stood out
+    dl, dc = lightness - base_l, color - base_c
+    thin, broad = stands_out(dl, dc)
+    shape = (1.0 - thin) * broad
+    gone = dl - thin * dl - shape * gaussian(dl, shape_sigma)
+    gone_c = dc - thin[..., None] * dc - shape[..., None] * gaussian(dc, shape_sigma)
+    gone, gone_c = gone - gaussian(gone, form_sigma), gone_c - gaussian(gone_c, form_sigma)
+    return lightness - gone + pores * (gone - blur(gone, pore_sigma)), color - gone_c
 
 
 def masked_guided(p, guide, weight, radius, eps):
@@ -817,17 +874,17 @@ def roundness(lightness, weight, sigma):
     return cv2.GaussianBlur((t * t * (3 - 2 * t)).astype(np.float32), (0, 0), 0.5 * sigma)
 
 
-def smooth_skin_form(rgb, skin, faces, face_width, detail_sigma=None, reach=None, eps=FORM_EPS, reach_div=30.0,
-                     guard=FORM_GUARD, flatten=None):
+def smooth_skin_form(rgb, skin, faces, face_width, detail_sigma=None, reach=None, pores=None):
     """Smoothing that keeps the face's form (8-bit RGB or floats 0-1 in, the same out):
     - the coarse unevenness a guided filter finds, as `guided` takes out, but in Lab (lightness and color apart) and
       with skin-only statistics (see masked_guided), so no dark halo from lashes, nostrils, lips or hair;
     - eased next to the eyes, nostrils and lips, whose shadows give the face its shape;
     - round dark spots (acne marks, small brown spots) faded whatever their contrast, which the guided filter keeps
       as edges; lines, contours and highlights are left alone, and so are the ears (only the face's oval counts).
-    Detail finer than `detail_sigma` (pores) is the photo's own, unless `flatten` (a DEEP_TEXTURES entry) flattens
-    the low-contrast part of it too, as the deep layer brushed on by hand does. `eps`, `reach_div` (the guided
-    filter's reach as 1/n of the face width) and `guard` are the automatic layer's unless given (see DEEP_FORM).
+    Detail finer than `detail_sigma` (pores) is the photo's own.
+    With `pores` (a DEEP_PORES share) it is the deep layer brushed on by hand instead: the spots faded the same way,
+    then everything under a contrast threshold flattened and that share of the pores given back (see smooth_under);
+    eyes, brows and lips stay the photo's own, and the layer comes in over a band inside the mask's edge.
     Worked out on the bounding box of `reach` (8-bit;
     the skin by default, see Project.skin_reach for a layer brushed on by hand), whose values weigh the statistics;
     where it is zero the result is the photo itself, so nothing strange shows if a mask reveals it there."""
@@ -843,19 +900,21 @@ def smooth_skin_form(rgb, skin, faces, face_width, detail_sigma=None, reach=None
     lab = cv2.cvtColor(np.ascontiguousarray(photo[box]), cv2.COLOR_RGB2Lab)
     lightness, color = np.ascontiguousarray(lab[..., 0]), np.ascontiguousarray(lab[..., 1:])
     sigma = detail_sigma or max(1.5, face_width / 150.0)
-    radius = max(4, int(round(face_width / reach_div)))
+    radius = max(4, int(round(face_width / 30.0)))
     near = cv2.GaussianBlur(feature_mask(weight.shape, crop_faces).astype(np.float32) / 255.0, (0, 0),
                             max(1.0, face_width / 60.0))
-    ease = 1.0 - guard * near
-    # The coarse unevenness, lightness and color, as the guided filter sees it on the skin alone.
-    smooth_l = masked_guided(lightness, lightness, weight, radius, eps)
-    smooth_c = masked_guided(color, lightness, weight, radius, eps)
-    # The correction is blurred over the skin alone too (`inner`: the mask's solid part): beyond the skin the guided
-    # filter predicts skin, so the residual there is hair or a collar against skin, tens of L*, and a plain blur
-    # smeared it a few pixels into the skin as a light or dark fringe along the hairline, jaw and collar.
+    ease = 1.0 - FORM_GUARD * near
     inner = np.clip((weight - 0.5) * 4.0, 0, 1)
-    lightness = lightness - masked_blur(lightness - smooth_l, inner, sigma) * ease
-    color = color - masked_blur(color - smooth_c, inner, sigma) * ease[..., None]
+    if pores is None:
+        # The coarse unevenness, lightness and color, as the guided filter sees it on the skin alone.
+        smooth_l = masked_guided(lightness, lightness, weight, radius, FORM_EPS)
+        smooth_c = masked_guided(color, lightness, weight, radius, FORM_EPS)
+        # The correction is blurred over the skin alone too (`inner`: the mask's solid part): beyond the skin the
+        # guided filter predicts skin, so the residual there is hair or a collar against skin, tens of L*, and a
+        # plain blur smeared it a few pixels into the skin as a light or dark fringe along the hairline, jaw and
+        # collar.
+        lightness = lightness - masked_blur(lightness - smooth_l, inner, sigma) * ease
+        color = color - masked_blur(color - smooth_c, inner, sigma) * ease[..., None]
     if crop_faces:  # round dark spots, between pore size and 1/25 of the face, on the face's oval
         solid = np.clip((weight - 0.55) / 0.4, 0, 1)
         solid = solid * solid * (3 - 2 * solid)  # half-covered hair or earrings would leak their dark into the blurs
@@ -873,20 +932,21 @@ def smooth_skin_form(rgb, skin, faces, face_width, detail_sigma=None, reach=None
         lightness = lightness - dips * oval_where
         color_band = masked_blur(color, solid, edges[0]) - masked_blur(color, solid, edges[-1])
         color = color - color_band * (gate * oval_where)[..., None]  # the spot's color too, toward its surroundings
-    if flatten is not None:  # the deep layer: the texture left, where its contrast is low, flattened too
-        divisor, texture_eps, grain = flatten
-        reach_px = max(2, int(round(face_width / divisor)))
-        flat_l = masked_guided(lightness, lightness, weight, reach_px, texture_eps)
-        flat_c = masked_guided(color, lightness, weight, reach_px, texture_eps)
-        gone = lightness - flat_l
-        finest = gone - cv2.GaussianBlur(gone, (0, 0), max(0.7, face_width / 400.0))
+    if pores is not None:  # the deep layer: after the spots, so what is left of one is under the threshold and goes
         # Without Vision's outlines the features are ellipses placed in the face box, which miss a lip corner or the
-        # end of an eye on some faces: there the care next to them stays as wide as the first deep layer's, and the
-        # features kept whole are grown by GUESSED_MARGIN of the face.
+        # end of an eye on some faces: the thresholds come down further next to them, and the features kept whole
+        # are grown by GUESSED_MARGIN of the face.
         marked = any(getattr(face, "marks", None) for face in crop_faces)
-        care = 1.0 - (DEEP_GUARD if marked else DEEP_GUARD_GUESSED) * near
-        lightness = lightness - (gone - grain * finest) * care
-        color = color - (color - flat_c) * care[..., None]
+        judge = skin[box].astype(np.float32) / 255.0
+        lightness, color = smooth_under(lightness, color, weight, judge if (judge > 0.5).any() else weight,
+                                        1.0 - (DEEP_GUARD if marked else DEEP_GUARD_GUESSED) * near, face_width, pores)
+        # The layer comes in over a band inside the mask's edge, 1/20 of the face wide: the mask's own feather is a
+        # few pixels, and ending there the first deep layers showed the hairline as a cut-out. The outer half of
+        # that feather stays the photo, as for the automatic layer.
+        band = max(1.0, face_width / 80.0)
+        size = int(2 * round(2.0 * band) + 1)
+        inner = cv2.erode(np.clip((weight - 0.5) / 0.4, 0, 1), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+        inner = cv2.GaussianBlur(inner, (0, 0), band) * np.clip((weight - 0.5) * 5.0, 0, 1)
         # Eyes, brows and lips with their margin (as the skin mask leaves them out) stay the photo's own, so a brush
         # over them changes nothing; faded out over a fortieth of the face, as cut off at the mask's edge the evened
         # skin next to the untouched lids showed a rim round each eye.
@@ -3453,7 +3513,7 @@ def is_manual(name):
 
 
 def is_legacy_manual(name):
-    """Whether a smoothing layer brushed on by hand was made before the deep layer (DEEP_FORM): its name ends with the
+    """Whether a smoothing layer brushed on by hand was made before the deep layer (smooth_under): its name ends with the
     words it had then, so --refresh makes it again as it was, at the depth the user brushed it for."""
     return MANUAL_MASK in str(name)
 
@@ -3755,7 +3815,7 @@ def smoothing_pixels(project, work, engine, texture, strength, manual=False, dee
     """The smoothing layer's pixels made from `work` (0-1): 8-bit, or floats 0-1 when `deep` (a 16-bit layer from
     the 16-bit photo), and how its name tells of the spots healed first. `manual`: for a layer brushed on by hand,
     computed over all the people's skin (Project.skin_reach), not the face alone, and with the form engine made deep
-    (DEEP_FORM), unless `legacy`: as such layers were made before."""
+    (smooth_under), unless `legacy`: as such layers were made before."""
     mask, _ = project.skin()
     faces = project.faces()
     cleared = ""
@@ -3782,16 +3842,14 @@ def smoothing_pixels(project, work, engine, texture, strength, manual=False, dee
         sigma = fs_radius(project.width, project.height) * 150.0 / fraction
         radius = max(10.0, min(project.width, project.height) / 100.0)
     if engine == "form" and manual and not legacy:
-        eps, reach_div, guard = DEEP_FORM
-        return smooth_skin_form(work8, mask, faces, face_width, sigma, reach=reach, eps=eps, reach_div=reach_div,
-                                guard=guard, flatten=DEEP_TEXTURES[texture]), cleared
+        return smooth_skin_form(work8, mask, faces, face_width, sigma, reach=reach, pores=DEEP_PORES[texture]), cleared
     if engine == "form":
         return smooth_skin_form(work8, mask, faces, face_width, sigma, reach=reach), cleared
     return smooth_skin(work8, engine, sigma, radius), cleared
 
 
 MANUAL_MASK = "黑蒙版 · 画笔涂白处磨皮"  # how a manually brushed smoothing layer's name ended before the deep layer
-MANUAL_DEEP = "黑蒙版 · 白画笔叠刷定深浅"  # ...and ends now (see DEEP_FORM)
+MANUAL_DEEP = "黑蒙版 · 白画笔叠刷定深浅"  # ...and ends now (see smooth_under)
 MANUAL_PREFIX = f"{SMOOTH}✋"           # ...and begins, so the kind survives a rename that keeps the emoji
 
 
