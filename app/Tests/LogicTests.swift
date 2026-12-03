@@ -42,13 +42,16 @@ enum LogicTests {
         // the script's own names, in the order it lists them, against the app's
         let builder = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../scripts/retouch_builder.py").standardizedFileURL, encoding: .utf8)) ?? ""
-        let known = builder.components(separatedBy: "\n").drop { !$0.hasPrefix("LOOKS = {") }.prefix { $0 != "}" }
-            .compactMap { line -> String? in
-                guard line.hasPrefix("    \""), let colon = line.range(of: "\": (\"") else { return nil }
-                let title = line[colon.upperBound...].prefix { $0 != "\"" }
-                return "\(line.dropFirst(5).prefix { $0 != "\"" }) \(title)"
-            }
-        expect(Set(known), Set(Look.allCases.filter { $0 != .none }.map { "\($0.rawValue) \($0.title)" }),
+        let named = { (table: String) -> [String] in  // "name title" for each entry of one of its tables
+            builder.components(separatedBy: "\n").drop { !$0.hasPrefix(table) }.prefix { $0 != "}" }
+                .compactMap { line -> String? in
+                    // an entry is `"name": ("title", …` (the looks) or `"name": _finish("title", …` (the skin finishes)
+                    guard line.hasPrefix("    \""), let colon = line.range(of: "\": (\"") ?? line.range(of: "\": _finish(\"") else { return nil }
+                    let title = line[colon.upperBound...].prefix { $0 != "\"" }
+                    return "\(line.dropFirst(5).prefix { $0 != "\"" }) \(title)"
+                }
+        }
+        expect(Set(named("LOOKS = {")), Set(Look.allCases.filter { $0 != .none }.map { "\($0.rawValue) \($0.title)" }),
                "the app's looks are the script's, by the same names")
         settings.strength = 1.0000001
         expect(Arguments.command(for: job, input: photo, project: project, settings: settings).contains("--strength"), false,
@@ -134,6 +137,42 @@ enum LogicTests {
                "no smoothing, no skin strength")
         expect(Arguments.summary(RetouchSettings(skinStrength: .strong)), "常用 · 3 项 · 磨皮重", "the summary names it")
         expect(SkinStrength.allCases.map(\.value), [0.6, 1.0, 1.15], "轻 中 重 as the script's --skin-strength")
+
+        print("== 肤质")
+        expect(RetouchSettings().skinFinish, .none, "no skin finish by default")
+        expect(Arguments.command(for: job, input: photo, project: project, settings: RetouchSettings()).contains("--skin-finish"), false,
+               "...and nothing about one on the command line")
+        expect(Arguments.command(for: job, input: photo, project: project, settings: RetouchSettings(skinFinish: .dewy)),
+               ["--init", "/shoot/Anna.jpg", "--comp", "/shoot/Anna.comp", "--preset", "daily", "--delicious-skin", "manual", "--skin-finish", "dewy"] + tail,
+               "水润晶莹: --skin-finish by the script's name for it")
+        expect(Arguments.command(for: existing, input: project, project: project,
+                                 settings: RetouchSettings(preset: .none, skinFinish: .velvet, look: .gloss, glow: .mist)),
+               ["--comp", "/shoot/Anna.comp", "--skin-finish", "velvet", "--look", "gloss", "--glow", "mist"] + tail,
+               "the finish before the look, as its folder sits under the grade's (水光光泽 beside it is a look, another thing)")
+        expect(Arguments.command(for: job, input: photo, project: project, settings: RetouchSettings(preset: .studio, strength: 0.7, skinFinish: .satin)),
+               ["--init", "/shoot/Anna.jpg", "--comp", "/shoot/Anna.comp", "--preset", "studio", "--blur-radius", "auto", "--strength", "0.70",
+                "--skin-finish", "satin"] + tail,
+               "the slider's --strength goes as it is: under 1 the script turns the finish down with it")
+        expect(Arguments.command(for: refresh, input: project, project: project, settings: RetouchSettings(skinFinish: .dewy, look: .film)),
+               ["--comp", "/shoot/Anna.comp", "--refresh"] + tail, "重算 never adds a finish")
+        expect(RetouchSettings(preset: .none, skinFinish: .velvet).doesSomething, true, "a finish alone is something to do")
+        expect(Arguments.problem(with: RetouchSettings(preset: .none, skinFinish: .velvet), for: job), nil, "...so it can run")
+        expect(Arguments.summary(RetouchSettings(preset: .none, skinFinish: .dewy, look: .film, glow: .mist)),
+               "自选 · 0 项 · 水润晶莹 · 胶片暖调 · 黑柔", "the summary names the finish, before the look")
+        expect(Arguments.summary(RetouchSettings()), "常用 · 3 项", "...and nothing for none")
+        expect(Arguments.title(ofModule: "skin_finish"), "肤质", "the script's key for it, as the window calls it")
+        expect(SkinFinish.allCases.map(\.title), ["不加", "水润晶莹", "绒雾奶绒", "缎光丝绸", "原生活人感", "胶片颗粒", "冷白瓷", "蜜糖琥珀"],
+               "the eight choices, none first")
+        expect(SkinFinish.allCases.map(\.note.isEmpty), [true] + Array(repeating: false, count: 7),
+               "each finish says what it does, none has nothing to say")
+        expect(named("FINISHES = {"), SkinFinish.allCases.filter { $0 != .none }.map { "\($0.rawValue) \($0.title)" },
+               "the app's finishes are the script's, by the same names")
+        let checked = FileManager.default.temporaryDirectory.appendingPathComponent("checks-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: checked, withIntermediateDirectories: true)
+        for name in ["glow", "look", "finish", "features", "overview"] { try? Data().write(to: checked.appendingPathComponent("\(name).jpg")) }
+        expect(Studio.checkImages(in: checked).map(Studio.checkTitle), ["总览", "五官蒙版", "肤质", "调色", "辉光"],
+               "finish.jpg is shown with the check images as 肤质, after the skin's and before the grade's")
+        try? FileManager.default.removeItem(at: checked)
 
         print("== switches")
         var custom = RetouchSettings()
@@ -252,6 +291,7 @@ enum LogicTests {
         expect(Arguments.step("1/4 freq_sep")?.fraction, 0, "first step starts at 0")
         expect(Arguments.step("3/4 delicious_skin")?.title, "DR5 磨皮", "underscore keys map to flags")
         expect(Arguments.step("2/4 neutral_gray")?.title, "中性灰", "neutral gray")
+        expect(Arguments.step("3/4 skin_finish")?.title, "肤质", "the skin finish, by the script's key for it")
         expect(Arguments.step("4/4 look")?.title, "调色", "look")
         expect(Arguments.step("1/1 refresh")?.title, "重算自动层", "refresh")
         expect(Arguments.step("render")?.title, "渲染预览", "render")
@@ -286,7 +326,7 @@ enum LogicTests {
         try? FileManager.default.createDirectory(at: keptFolder, withIntermediateDirectories: true)
         var kept = RetouchSettings(preset: .dr5, modules: ["neutral-gray"], removed: ["grain"], smoothingMask: .auto,
                                    skinStrength: .light, strength: 0.7, texture: .soft, freqSepAuto: false,
-                                   freqSepRadius: 8.5, look: .film, glow: .mist,
+                                   freqSepRadius: 8.5, skinFinish: .satin, look: .film, glow: .mist,
                                    glowColorMode: .twoTone, glowColor: RGB.named[1].1,  // #RRGGBB keeps n/255 exactly
                                    glowOuterColor: RGB.named[4].1, render: false, checks: false, output: .folder(keptFolder))
         expect(RetouchSettings(dictionary: kept.asDictionary), kept, "everything survives the round trip")
@@ -301,9 +341,16 @@ enum LogicTests {
                "a radius out of range stays at the default")
         expect(RetouchSettings(dictionary: kept.asDictionary, folderExists: { _ in false }).output, .besidePhoto,
                "an output folder that is gone falls back to beside the photo")
+        expect(RetouchSettings(skinFinish: .dewy).asDictionary["skinFinish"] as? String, "dewy",
+               "the skin finish is kept under its own key, by the script's name for it")
+        expect(RetouchSettings(dictionary: RetouchSettings(skinFinish: .velvet).asDictionary).skinFinish, .velvet, "...and read back")
+        expect(RetouchSettings(dictionary: ["look": "gloss", "version": 2]).skinFinish, .none,
+               "settings saved before there was one: none (水光光泽 stays the look it is)")
         let stale: [String: Any] = ["preset": "auto", "modules": ["heal", "eyes", "folds"], "removed": ["sculpt"],
-                                    "strength": 9.0, "glowColor": "purple", "look": "vintage", "render": false]
+                                    "strength": 9.0, "glowColor": "purple", "look": "vintage", "render": false,
+                                    "skinFinish": "glass"]
         let read = RetouchSettings(dictionary: stale)
+        expect(read.skinFinish, .none, "a skin finish this version doesn't know stays at none")
         expect(read.preset, .daily, "a preset of another version falls back to 常用")
         expect(read.modules, ["eyes"], "modules that no longer exist are dropped")
         expect(read.removed, [], "a removed module the preset doesn't have is dropped")
@@ -528,6 +575,10 @@ enum LogicTests {
         expect(Arguments.command(for: toDocument, input: document, project: document, settings: onDocument),
                ["--pcraft", "/shoot/Anna.pcraft", "--delicious-skin", "manual", "--freq-sep", "--dual-curves", "--inspection",
                 "--sculpt", "--eyes", "--grain", "--blur-radius", "auto"] + tail, "DR5 on an existing document goes module by module, as on a project")
+        expect(Arguments.command(for: toDocument, input: document, project: document,
+                                 settings: RetouchSettings(preset: .none, skinFinish: .satin, look: .creamy)),
+               ["--pcraft", "/shoot/Anna.pcraft", "--skin-finish", "satin", "--look", "creamy"] + tail,
+               "肤质 is the same setting for PhotoCraft: its script takes --skin-finish too")
         var recompute = toDocument
         recompute.refresh = true
         expect(Arguments.command(for: recompute, input: document, project: document, settings: RetouchSettings()),

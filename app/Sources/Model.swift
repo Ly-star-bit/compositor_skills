@@ -126,7 +126,7 @@ enum SmoothingMask: String, CaseIterable, Identifiable {
 
 /// How hard the DR5 smoothing works (the script's --skin-strength): its opacity, 53% / 88% / 100% on the skin mask,
 /// 60% / 100% / 100% brushed on by hand (that layer is deep, the brush sets the depth), and how readily it heals spots
-/// first. Apart from the 强度 slider, which is for the glow and the color grade.
+/// first. Apart from the 强度 slider, which is for the glow and the color grade (and, under 1, the skin finish).
 enum SkinStrength: String, CaseIterable, Identifiable {
     case light, medium, strong
     var id: String { rawValue }
@@ -156,6 +156,40 @@ enum SkinTexture: String, CaseIterable, Identifiable {
         case .natural: "自然"
         case .soft: "柔和"
         case .smooth: "光滑"
+        }
+    }
+}
+
+/// The finish given to the skin as a whole (the script's --skin-finish): one folder of layers, "💎 肤质 · …", over the
+/// retouched skin and under the color grade, each layer to turn down or off in the editor. Not the 水光光泽 look,
+/// which is a light filter over the whole picture. The 强度 slider under 1 turns every layer of it down; over 1
+/// changes nothing for it.
+enum SkinFinish: String, CaseIterable, Identifiable {
+    case none, dewy, velvet, satin, raw, film, flash, bronze
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: "不加"
+        case .dewy: "水润晶莹"
+        case .velvet: "绒雾奶绒"
+        case .satin: "缎光丝绸"
+        case .raw: "原生活人感"
+        case .film: "胶片颗粒"
+        case .flash: "冷白瓷"
+        case .bronze: "蜜糖琥珀"
+        }
+    }
+    /// What the finish does to the skin, shown under the choices; none has nothing to say.
+    var note: String {
+        switch self {
+        case .none: ""
+        case .dewy: "压白，鼻梁鼻头颧骨下巴点微高光，蜜桃血色，水光唇，高光柔焦"
+        case .velvet: "柔雾哑光：油光全收，明暗过渡推顺，留一层细颗粒，暗部微微抬起，暖粉腮红"
+        case .satin: "顺着骨相的宽而低的柔光：鼻背、颧骨、眉骨；颧骨下的影压稳，不点白色高光"
+        case .raw: "只做减法：过曝和发黄的地方拉回来，一点自然红晕，纹理和肤色的冷暖都留着"
+        case .film: "高光滚降、暗部提灰、暖调带一点青绿，整幅轻微柔化，再叠一层胶片颗粒"
+        case .flash: "直闪的感觉：人物打亮打平、冷粉白，背景压暗，反差利落，保留反光，唇色更饱和"
+        case .bronze: "肤色压低、往蜜糖色推，鼻梁和两颊一道晒后的红晕，暖金色的高光"
         }
     }
 }
@@ -277,6 +311,7 @@ struct RetouchSettings: Equatable {
     var texture: SkinTexture = .natural
     var freqSepAuto = true           // the frequency separation's radius: 1/200 of the face's width, or this one
     var freqSepRadius = RetouchSettings.defaultFreqSepRadius
+    var skinFinish: SkinFinish = .none
     var look: Look = .none
     var glow: GlowStyle = .none
     var glowColorMode: GlowColorMode = .natural
@@ -313,7 +348,7 @@ struct RetouchSettings: Equatable {
 
     /// Whether running these settings changes anything at all.
     var doesSomething: Bool {
-        !effectiveModules.isEmpty || look != .none || glow != .none
+        !effectiveModules.isEmpty || skinFinish != .none || look != .none || glow != .none
     }
 }
 
@@ -331,7 +366,7 @@ extension RetouchSettings {  // an extension, so the struct keeps its memberwise
         var dictionary: [String: Any] = [
             "preset": preset.rawValue, "modules": modules.sorted(), "removed": removed.sorted(),
             "smoothingMask": smoothingMask.rawValue, "skinStrength": skinStrength.rawValue, "strength": strength,
-            "texture": texture.rawValue, "look": look.rawValue, "glow": glow.rawValue,
+            "texture": texture.rawValue, "skinFinish": skinFinish.rawValue, "look": look.rawValue, "glow": glow.rawValue,
             "glowColorMode": glowColorMode.rawValue, "glowColor": glowColor.hex, "glowOuterColor": glowOuterColor.hex,
             "render": render, "checks": checks, "version": Self.version,
             "freqSepAuto": freqSepAuto, "freqSepRadius": freqSepRadius,
@@ -355,6 +390,7 @@ extension RetouchSettings {  // an extension, so the struct keeps its memberwise
         if let raw = dictionary["skinStrength"] as? String, let value = SkinStrength(rawValue: raw) { skinStrength = value }
         if let value = dictionary["strength"] as? Double, (0.1...2).contains(value) { strength = value }
         if let raw = dictionary["texture"] as? String, let value = SkinTexture(rawValue: raw) { texture = value }
+        if let raw = dictionary["skinFinish"] as? String, let value = SkinFinish(rawValue: raw) { skinFinish = value }
         if let raw = dictionary["look"] as? String, let value = Look(rawValue: raw) { look = value }
         if let raw = dictionary["glow"] as? String, let value = GlowStyle(rawValue: raw) { glow = value }
         if let raw = dictionary["glowColorMode"] as? String, let value = GlowColorMode(rawValue: raw) { glowColorMode = value }

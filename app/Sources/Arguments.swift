@@ -89,7 +89,7 @@ enum Arguments {
     /// Every module switch in the inspector's order, grain last.
     static let moduleOrder: [String] = ModuleGroup.allCases.flatMap { $0.modules.map(\.flag) } + ["grain"]
 
-    /// What the settings will do, in a line: "DR5（已调整）· 7 项 · 自动蒙版 · 高低频 8px · 胶片暖调 · 黑柔".
+    /// What the settings will do, in a line: "DR5（已调整）· 7 项 · 自动蒙版 · 高低频 8px · 水润晶莹 · 胶片暖调 · 黑柔".
     static func summary(_ settings: RetouchSettings) -> String {
         var parts = [settings.preset == .none ? "自选" : settings.preset.title + (settings.isCustomized ? "（已调整）" : "")]
         parts.append("\(settings.effectiveModules.count) 项")
@@ -100,6 +100,7 @@ enum Arguments {
         if settings.effectiveModules.contains("freq-sep") && !settings.freqSepAuto {
             parts.append("高低频 " + radiusText(settings.freqSepRadius))
         }
+        if settings.skinFinish != .none { parts.append(settings.skinFinish.title) }
         if settings.look != .none { parts.append(settings.look.title) }
         if settings.glow != .none { parts.append(settings.glow.title) }
         return parts.joined(separator: " · ")
@@ -155,7 +156,8 @@ enum Arguments {
         if abs(settings.strength - 1) > 0.001 {
             args += ["--strength", String(format: "%.2f", min(2, max(0.1, settings.strength)))]
         }
-        // The smoothing has its own strength, so the slider (glow, color grade) never leaks into the skin.
+        // The smoothing has its own strength, so the slider (glow, color grade, the skin finish under 1) never
+        // leaks into the smoothing.
         if settings.effectiveModules.contains("delicious-skin")
             && (settings.skinStrength != .medium || abs(settings.strength - 1) > 0.001) {
             args += ["--skin-strength", String(format: "%.2f", settings.skinStrength.value)]
@@ -163,6 +165,9 @@ enum Arguments {
         if settings.texture != .natural && settings.effectiveModules.contains("delicious-skin") {
             args += ["--texture", settings.texture.rawValue]
         }
+        // The finish before the grade, as its folder sits under the grade's. The script turns it down with a
+        // --strength under 1 and ignores one over 1, so nothing more goes with it.
+        if settings.skinFinish != .none { args += ["--skin-finish", settings.skinFinish.rawValue] }
         if settings.look != .none { args += ["--look", settings.look.rawValue] }
         if let glow = glowSpec(settings) { args += ["--glow", glow] }
         if settings.render && !inCompositor { args.append("--render") }
@@ -203,6 +208,7 @@ enum Arguments {
         let flag = key.replacingOccurrences(of: "_", with: "-")
         if let module = ModuleGroup.allCases.lazy.flatMap(\.modules).first(where: { $0.flag == flag }) { return module.title }
         switch key {
+        case "skin_finish": return "肤质"
         case "look": return "调色"
         case "glow": return "辉光"
         case "grain": return "胶片颗粒"

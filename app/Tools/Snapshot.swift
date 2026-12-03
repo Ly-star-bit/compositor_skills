@@ -115,7 +115,7 @@ enum Snapshot {
             found.settings.smoothingMask = .manual
             found.settings.look = .film
             shoot(FloatingPicker(studio: found).background(Color(white: 0.85)), size: picker, to: out.appendingPathComponent("9b-picker.png"))
-            shoot(FloatingPicker(studio: found, height: 1500).background(Color(white: 0.85)), size: NSSize(width: picker.width, height: 1500),
+            shoot(FloatingPicker(studio: found, height: 1600).background(Color(white: 0.85)), size: NSSize(width: picker.width, height: 1600),
                   to: out.appendingPathComponent("9f-picker-all.png"))  // tall, so all that scrolls shows
             shoot(FloatingPicker(studio: running).background(Color(white: 0.15)), size: picker, dark: true,
                   to: out.appendingPathComponent("9c-picker-running-dark.png"))
@@ -164,7 +164,7 @@ enum Snapshot {
         shoot(Columns(studio: studio), size: size, dark: true, to: out.appendingPathComponent("4d-columns-dark.png"))
         // the whole inspector, every card, which the window shows only by scrolling
         studio.settings.texture = .soft
-        shoot(InspectorView(studio: studio), size: NSSize(width: 340, height: 2550),
+        shoot(InspectorView(studio: studio), size: NSSize(width: 340, height: 2800),
               to: out.appendingPathComponent("4e-inspector-full.png"))
         studio.settings.texture = .natural
 
@@ -188,14 +188,15 @@ enum Snapshot {
         tall.settings.set("grain", false)
         tall.settings.freqSepAuto = false  // the radius slider showing
         tall.settings.freqSepRadius = 8
+        tall.settings.skinFinish = .velvet  // its note and the line under it showing
         tall.settings.look = .coolFair
         tall.settings.glow = .mist
         tall.settings.glowColorMode = .twoTone
         tall.settings.glowOuterColor = RGB.named[4].1
         tall.settings.strength = 0.8
-        shoot(InspectorView(studio: tall).frame(width: 340, height: 2250), size: NSSize(width: 340, height: 2250),
+        shoot(InspectorView(studio: tall).frame(width: 340, height: 2560), size: NSSize(width: 340, height: 2560),
               to: out.appendingPathComponent("7-inspector.png"))
-        shoot(InspectorView(studio: tall).frame(width: 340, height: 2250), size: NSSize(width: 340, height: 2250), dark: true,
+        shoot(InspectorView(studio: tall).frame(width: 340, height: 2560), size: NSSize(width: 340, height: 2560), dark: true,
               to: out.appendingPathComponent("7b-inspector-dark.png"))
 
         shoot(SettingsView(environment: environment(.ready)), size: NSSize(width: 520, height: 400),

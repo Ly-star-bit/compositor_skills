@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The settings: preset, modules, color grade, glow, background and grain, strength, where projects go, and the
-/// button that runs the queue.
+/// The settings: preset, modules, skin finish, color grade, glow, background and grain, strength, where projects go,
+/// and the button that runs the queue.
 struct InspectorView: View {
     @Bindable var studio: Studio
 
@@ -14,6 +14,7 @@ struct InspectorView: View {
                     ForEach(ModuleGroup.allCases) { group in moduleCard(group) }
                     smoothingCard
                     freqSepCard
+                    skinFinishCard
                     lookCard
                     glowCard
                     finishCard
@@ -272,6 +273,36 @@ struct InspectorView: View {
         .glassCard()
     }
 
+    // MARK: skin finish
+
+    /// After the skin's cards and above the grade, under a heading of its own: 水光光泽 among the looks is a light
+    /// filter, this is a folder of layers on the skin, and the two should not read as one choice. Two chips to a
+    /// row, since four across would cut 水润晶莹 short at the inspector's width; eight choices make four rows.
+    private var skinFinishCard: some View {
+        let finish = studio.settings.skinFinish
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(title: "肤质", symbol: "drop.fill", trailing: finish == .none ? nil : finish.title)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+                ForEach(SkinFinish.allCases) { choice in
+                    Chip(title: choice.title, selected: finish == choice) { studio.settings.skinFinish = choice }
+                }
+            }
+            if finish == .none {
+                Text("选一种，会加一组「肤质」图层，把皮肤做成那种质地；和调色里的「水光光泽」滤镜不是一回事")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(finish.note).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("各层都可以在\(studio.target.documentName)里单独调低或关掉；下面的强度低于 1.0× 时整体减淡")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .glassCard()
+        .animation(.snappy(duration: 0.25), value: finish)
+    }
+
     // MARK: strength
 
     private var strengthCard: some View {
@@ -287,7 +318,7 @@ struct InspectorView: View {
                 Text("重").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             .tint(Theme.accentColor)
-            Text("辉光和调色文件夹的不透明度，流行滤镜再乘 65%（红光 80%）；磨皮的力度在上面单独选")
+            Text("辉光和调色文件夹的不透明度，流行滤镜再乘 65%（红光 80%）；低于 1.0× 时肤质的每一层也跟着减淡；磨皮的力度在上面单独选")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }
         .glassCard()

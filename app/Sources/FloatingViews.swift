@@ -93,7 +93,8 @@ struct BallView: View {
 }
 
 /// The panel the ball opens: what Compositor is editing, the presets and every module as chips, how the DR5
-/// smoothing is masked, the color grade, the glow and the strength, and the button. Settings are the main window's own.
+/// smoothing is masked, the skin finish, the color grade, the glow and the strength, and the button. Settings are the
+/// main window's own.
 struct FloatingPicker: View {
     @Bindable var studio: Studio
     var height = FloatingMode.pickerSize.height  // more, for a picture of all that scrolls
@@ -135,6 +136,7 @@ struct FloatingPicker: View {
                     section("质感") {
                         chips([("grain", "胶片颗粒", "circle.dotted")])
                     }
+                    skinFinish
                     looks
                     glow
                     section("辉光与调色强度  \(String(format: "%.1f×", studio.settings.strength))") {
@@ -248,6 +250,21 @@ struct FloatingPicker: View {
             ForEach(items, id: \.flag) { item in
                 ModuleChip(title: item.title, symbol: item.symbol, isOn: studio.settings.isOn(item.flag)) {
                     studio.settings.set(item.flag, !studio.settings.isOn(item.flag))
+                }
+            }
+        }
+    }
+
+    /// The skin finish, a section of its own right above the looks (水光光泽 there is another thing). Two chips to a
+    /// row, as four across would cut 水润晶莹 short; what each does is in the inspector, here only as a tooltip.
+    private var skinFinish: some View {
+        section("肤质") {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
+                ForEach(SkinFinish.allCases) { finish in
+                    Chip(title: finish.title, selected: studio.settings.skinFinish == finish) {
+                        studio.settings.skinFinish = finish
+                    }
+                    .help(finish.note)
                 }
             }
         }
