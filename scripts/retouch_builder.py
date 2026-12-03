@@ -118,6 +118,7 @@ OBSERVATION_PREFIX = "🔍 观察组"
 GRAIN_PREFIX = "🎞️"
 GLOW_PREFIX = "✨"
 LOOK_PREFIX = "🎬"
+FINISH_PREFIX = "💎"
 # How the skin-stack layers' names begin. Compositor drops unknown manifest keys when it saves, so the name is what
 # marks a layer as one of these; renaming one only changes where later skin layers are placed. HEAL, DODGE_BURN,
 # FOLDS, SHINE and EVEN_TONE are layers earlier versions of this skill made (automatic healing, a gray dodge & burn,
@@ -131,6 +132,7 @@ SKIN_STACK = (FS_LOW, FS_HIGH, HEAL, SMOOTH, DODGE_BURN, FOLDS, SHINE, EVEN_TONE
 # the layers earlier versions of this skill left at the top level, so new folders go next to them. The
 # frequency-separation and skin folders sit right above the photo (Project.skin_walk); the others go in their group's
 # place among the top-level records (Project.put). A look is a folder of its own, its opacity the grade's strength;
+# a skin finish is one too, under the look, each of its layers at its own opacity;
 # the grain and the observation folder stay loose on top. The features group's 🌙 👀 🦷 💄 are layers earlier
 # versions made (dark circles, eye whites, teeth, lips), kept so a new folder goes next to them.
 GROUPS = (
@@ -138,6 +140,7 @@ GROUPS = (
     ("skin", "🧴 皮肤 (磨皮 · 关掉文件夹对比修前)", SKIN_STACK[2:]),
     ("light", "🌓 光影 (双曲线 · 中性灰 · 骨相)", ("🗿", "🩶", "🌑", "☀️")),
     ("features", "😊 五官", ("🌙", "👁️", "👀", "🦷", "💄")),
+    ("finish", None, (FINISH_PREFIX,)),
     ("look", None, (LOOK_PREFIX,)),
     ("glow", "🌟 辉光 (文件夹不透明度调整体强弱)", (GLOW_PREFIX,)),
     ("grain", None, (GRAIN_PREFIX,)),
@@ -2259,6 +2262,7 @@ class Project:
         self.paintings = {}      # masks painted in from the landmarks, for the check image
         self.glow_check = None   # the frame before and after the glow, for the check image
         self.look_check = None   # the frame before and after a color grade, for the check image
+        self.finish_check = None  # the faces before and after a skin finish, for the check image
         self.light_check = None  # the face before and after the AI light pass, and what it painted
         self.light_look = None   # the face as --ai-light look measured it
         self.use_vision = True
@@ -4690,6 +4694,557 @@ def module_look(project, args):
     project.look_check = (to8(before), to8(after))
 
 
+# ==========================================
+# 肤质 (Skin finish: the look of the skin as a whole, in the steps a retoucher takes, as one folder of layers)
+# ==========================================
+
+# A finish is a name and how far each step goes; a step at 0 makes no layer. 1 is as the 水润晶莹 look was made, on a
+# face in hard sun, for the steps it has.
+#   on the skin:  press (blown skin pressed back to a full mid-bright tone), shine (its own shine, what is lighter than
+#                 its middle, taken off, white points and all), tan (its lightness lowered), warm (pushed to honey),
+#                 pink (how much of the measured pull towards pink is used), even (pulled to one hue),
+#                 soften (a blur over it, for light that turns smoothly), velvet (a fine grain back on it)
+#   the picture:  blacks (hair, lashes and brows made solid), lift (the blacks raised instead), roll (the highlights
+#                 rolled off), crisp (contrast), tint (a film's colours), fill (the people lit as by a flash), back (the
+#                 background lowered), haze (the whole picture a little less sharp), grain (film grain)
+#   on the face:  blush and flush (a band over the nose and cheeks), lip, sharp (the bridge's line and the dot on the
+#                 nose's tip) and wide (how broad they are), soft (the sheen on cheekbones and chin) and arc (how long),
+#                 brow (the brow bones), contour (shade under the cheekbones), spark (the sharp ones again in plain
+#                 white), gloss (strips of light on the lips), light_color (highlights of a colour instead of white)
+#   over it:      bloom (the soft-focus layer's opacity) and radius (its blur against the usual)
+FINISH_STEPS = dict(press=0.0, shine=0.0, tan=0.0, warm=0.0, pink=1.0, even=0.0, soften=0.0, velvet=0.0,
+                    blacks=0.0, lift=0.0, roll=0.0, crisp=0.0, tint=0.0, fill=0.0, back=0.0, haze=0.0, grain=0.0,
+                    blush=0.0, blush_color=(255, 150, 128), flush=0.0,  # a warm, tender peach
+                    lip=0.0, sharp=0.0, wide=1.0, soft=0.0, arc=1.0,
+                    brow=0.0, contour=0.0, spark=0.0, gloss=0.0, light_color=None, bloom=0.0, radius=1.0)
+
+
+def _finish(label, **steps):
+    unknown = set(steps) - set(FINISH_STEPS)
+    assert not unknown, unknown
+    return label, dict(FINISH_STEPS, **steps)
+
+
+FINISHES = {
+    # the look the steps were made for: skin pressed to a full tone, wet highlights, glossy lips, a soft focus
+    "dewy": _finish("水润晶莹", press=1.0, even=1.0, blacks=1.0, back=1.0, blush=1.0, lip=1.0, sharp=1.0, soft=1.0,
+                    spark=1.0, gloss=1.0, bloom=0.15),
+    # soft matte: no shine at all, light that turns smoothly, a fine grain kept, blacks a touch raised, warm pink cheeks
+    "velvet": _finish("绒雾奶绒", press=1.0, shine=0.55, even=1.0, soften=0.30, velvet=1.0, lift=0.6, blush=1.1,
+                      blush_color=(255, 146, 136), lip=0.6, bloom=0.10, radius=2.0),
+    # between the two: a wide, low light along the bones (bridge, cheekbones, brow bones), the shade under them held
+    "satin": _finish("缎光丝绸", press=1.0, even=0.8, blacks=1.0, back=0.5, blush=0.5, lip=0.7, sharp=0.42, wide=3.0,
+                     soft=0.85, arc=1.5, brow=0.8, contour=0.7, bloom=0.08),
+    # as little as possible: the skin's own colour and texture, only what is blown or yellow brought back, a natural flush
+    "raw": _finish("原生活人感", press=0.6, pink=0.0, even=0.35, blush=0.45, flush=0.5),
+    # film: softer, highlights rolled off, blacks raised, warm with a little green in the shade, grain over it all
+    "film": _finish("胶片颗粒", press=0.8, pink=0.0, even=0.4, lift=1.0, roll=1.0, tint=1.0, haze=0.16, grain=1.0,
+                    blush=0.4, bloom=0.10, radius=1.5),
+    # direct flash: the people lit flat and cool white, the background dropped, contrast, live highlights, strong lips
+    "flash": _finish("冷白瓷", press=0.7, pink=1.3, even=1.2, blacks=1.3, crisp=1.0, fill=0.8, back=2.6, blush=0.35,
+                     lip=1.2, sharp=0.8, soft=0.4, spark=0.8, gloss=1.0),
+    # sun-kissed: the skin lower and warmer, a flush over nose and cheeks, golden highlights with some give
+    "bronze": _finish("蜜糖琥珀", press=0.6, tan=1.3, warm=1.2, pink=0.0, even=0.6, blacks=0.6, blush=0.85,
+                      blush_color=(255, 122, 92), flush=0.75, lip=0.8, sharp=0.55, wide=2.2, soft=1.0, arc=1.2, spark=0.4,
+                      gloss=0.6, light_color=(255, 224, 172), bloom=0.10),
+}
+FINISH_LIT = (200.0, 228.0)       # the skin's lit level (the 90th percentile of its 8-bit lightness): pressed from, in full at
+FINISH_LIP = (214, 72, 70)        # an orange pink, for the inside of the lips
+FINISH_BLOOM = 0.039              # the soft-focus blur's radius, in face widths
+FINISH_NECK = 1.35               # the neck's middle, in eye distances under the middle of the face's outline
+FINISH_OPEN = 0.12                # a mouth whose opening is this much of its lips' outline is open: its teeth are left alone
+# The highlights and the blush were judged on skin pressed to 0.785 of white. Soft Light and white lift darker skin
+# by more, so on it they are turned down to lift it by as much: these are that skin's lift, and the least they go.
+FINISH_LIFT = (0.101, 0.3)      # what white in Soft Light adds at 0.785 (its root less itself)
+FINISH_WHITE = (0.215, 0.25)    # how far 0.785 is from white
+
+
+def _lab(rgb):
+    return cv2.cvtColor(np.ascontiguousarray(rgb, np.float32), cv2.COLOR_RGB2LAB)
+
+
+def _dab(target, centre, along, across, direction=(1.0, 0.0), power=2.0, amount=1.0):
+    """Lightens `target` (in place, by maximum) with exp(-r^power / 2), r measured in `along` pixels in `direction`
+    and `across` pixels across it: power 2 is a Gaussian, more a flatter top and a firmer edge."""
+    height, width = target.shape
+    cx, cy = float(centre[0]), float(centre[1])
+    reach = int(4 * max(along, across)) + 2
+    x0, x1 = max(0, int(cx) - reach), min(width, int(cx) + reach + 1)
+    y0, y1 = max(0, int(cy) - reach), min(height, int(cy) + reach + 1)
+    if x1 <= x0 or y1 <= y0:
+        return
+    rows, columns = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    dx, dy = columns - cx, rows - cy
+    ux, uy = np.array(direction, np.float64) / max(1e-9, float(np.hypot(*direction)))
+    r2 = ((dx * ux + dy * uy) / along) ** 2 + ((-dx * uy + dy * ux) / across) ** 2
+    np.maximum(target[y0:y1, x0:x1], amount * np.exp(-0.5 * r2 ** (power / 2.0)), out=target[y0:y1, x0:x1])
+
+
+def _stroke(target, points, sigma, power=2.0, fade=0.18, amount=1.0):
+    """A soft line through the points, fading out over the first and the last `fade` of its length."""
+    points = np.array(points, np.float64)
+    lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    total, done = float(lengths.sum()), 0.0
+    if total <= 0:
+        return
+    for start, end, length in zip(points[:-1], points[1:], lengths):
+        for t in np.linspace(0, 1, max(2, int(length / max(1.0, sigma / 2)))):
+            where = (done + t * length) / total
+            gain = min(1.0, where / fade, (1 - where) / fade) if fade > 0 else 1.0
+            _dab(target, start + (end - start) * t, sigma, sigma, power=power, amount=amount * gain)
+        done += length
+
+
+def _peak(light, point, reach, only=None):
+    """The lightest place of `light` within `reach` pixels of `point`, or the point itself when the light only rises
+    towards the rim (no peak of its own there) or nothing of `only` is in reach."""
+    height, width = light.shape
+    r = max(1, int(reach))
+    x, y = int(round(point[0])), int(round(point[1]))
+    if not (r <= x < width - r and r <= y < height - r):
+        return np.array(point, np.float64)
+    window = light[y - r:y + r + 1, x - r:x + r + 1].copy()
+    rows, columns = np.mgrid[-r:r + 1, -r:r + 1]
+    window[columns ** 2 + rows ** 2 > r * r] = -1
+    if only is not None:
+        window[only[y - r:y + r + 1, x - r:x + r + 1] < 0.5] = -1
+    j, i = np.unravel_index(int(np.argmax(window)), window.shape)
+    if window[j, i] < 0 or (i - r) ** 2 + (j - r) ** 2 >= (r - 1) ** 2:
+        return np.array(point, np.float64)
+    return np.array([x - r + i, y - r + j], np.float64)
+
+
+def _slide(light, point, across, reach):
+    """`point` moved along `across` (a unit vector), by up to `reach` pixels, onto the ridge of light it is on."""
+    height, width = light.shape
+    steps = np.linspace(-reach, reach, 31)
+    values = []
+    for t in steps:
+        x, y = int(round(point[0] + t * across[0])), int(round(point[1] + t * across[1]))
+        values.append(light[min(height - 1, max(0, y)), min(width - 1, max(0, x))])
+    best = int(np.argmax(values))
+    return np.array(point, np.float64) + (steps[best] if 0 < best < len(steps) - 1 else 0.0) * np.array(across, np.float64)
+
+
+def finish_axes(marks):
+    """A face's eyes (the picture's left one first), the distance between them, and the unit vectors across the face
+    (to the picture's right) and down it."""
+    eyes = sorted((marks["leftEye"].mean(axis=0).astype(np.float64), marks["rightEye"].mean(axis=0).astype(np.float64)),
+                  key=lambda point: point[0])
+    distance = float(np.hypot(*(eyes[1] - eyes[0])))
+    across = (eyes[1] - eyes[0]) / max(1e-6, distance)
+    down = np.array([-across[1], across[0]])
+    return eyes[0], eyes[1], distance, across, (down if down[1] > 0 else -down)
+
+
+def finish_turn(marks):
+    """How far a head is turned from the camera: Vision's median line at the nose's tip against the middle of the eyes,
+    in eye distances (negative: the nose points to the picture's left); the side it points to (-1 or 1); and how much
+    of the turned head's layout applies (0 facing the camera, 1 from 0.3 on)."""
+    eye_l, eye_r, d, e, _ = finish_axes(marks)
+    turned = float((marks["medianLine"][3].astype(np.float64) - (eye_l + eye_r) / 2) @ e) / d
+    return turned, (-1.0 if turned < 0 else 1.0), float(np.clip(abs(turned) / 0.3, 0, 1))
+
+
+def finish_complete(marks):
+    """Whether Vision gave the lines this module places things by, in the shape it reads them."""
+    return (all(len(marks.get(name, ())) >= count for name, count in (("leftEye", 3), ("rightEye", 3), ("outerLips", 6),
+                                                                      ("innerLips", 3), ("faceContour", 9)))
+            and len(marks.get("medianLine", ())) == 10)
+
+
+def finish_openings(shape, faces):
+    """What shows through a face and is not skin, however near it in colour: the eyes between their lids and, in an
+    open mouth, the teeth (0-1, a little larger than Vision draws them). On a dark face they are within the skin's
+    own spread of colour."""
+    openings = np.zeros(shape, np.uint8)
+    for face in landmark_faces(faces):
+        marks = face.marks
+        if not finish_complete(marks):
+            continue
+        d = finish_axes(marks)[2]
+        for name in ("leftEye", "rightEye"):
+            cv2.fillPoly(openings, [np.round(marks[name]).astype(np.int32)], 255)
+        inner, outer = np.round(marks["innerLips"]).astype(np.int32), np.round(marks["outerLips"]).astype(np.int32)
+        if cv2.contourArea(inner) >= FINISH_OPEN * max(1.0, cv2.contourArea(outer)):
+            cv2.fillPoly(openings, [inner], 255)
+        rim = odd(max(3, round(0.04 * d)))
+        openings = cv2.dilate(openings, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (rim, rim)))
+    return openings.astype(np.float32) / 255.0
+
+
+def finish_zone(project, under, faces):
+    """Where the skin's own layers act (0-1): inside each face's outline (Vision's contour, closed over the forehead,
+    into the hair) and on the neck under its jaw, skin by the face's own colour however lit, so the cheek under
+    strands of hair counts and lit hair beside the face doesn't; away from the heads and below them, the skin the
+    builder already tells from hair and clothes (skin_reach: shoulders, arms, hands), where it is of the face's
+    colour. Without landmarks, the skin mask and that."""
+    shape = (project.height, project.width)
+    skin = project.skin()[0].astype(np.float32) / 255.0
+    reach = project.skin_reach().astype(np.float32) / 255.0
+    core = skin > 0.8
+    if core.sum() < 100:
+        return skin
+    lab = _lab(under)
+    ab = lab[..., 1:][core]
+    mean, cov = ab.mean(axis=0), np.cov(ab.T) + np.eye(2)
+    spread = lab[..., 1:] - mean
+    # The body's skin (shoulders, arms, hands): what the builder tells from hair and clothes near a face, and of the
+    # face's own colour, redder than cream cloth; a plain skin-tone range takes cloth, leaves and a yellow wall for
+    # skin further away, and without Vision's person matte anywhere in the frame.
+    off = np.hypot(spread[..., 0], spread[..., 1])
+    alike = (1 - _ease(off, 9.0, 14.0)) * _ease(spread[..., 0], -6.5, -4.0) * _ease(lab[..., 0], 45, 60)
+    marked = [face for face in landmark_faces(faces) if finish_complete(face.marks)]
+    if not marked:
+        return np.maximum(skin, reach * alike)
+    people = project.people()
+    distance = np.sqrt(np.einsum("...i,ij,...j->...", spread, np.linalg.inv(cov), spread))
+    member = (1 - _ease(distance, 2.6, 4.2)) * _ease(lab[..., 0], 40, 55)
+    if people is not None:
+        member = member * people
+    parts = project.parts()
+    if parts is not None:   # fair hair is of the skin's colour: where the model is sure of hair (a fringe, not wisps), it is hair
+        member = member * (1 - _ease(parts["hair"].astype(np.float32) / 255.0, 0.6, 0.9))
+    member = member * (1 - finish_openings(shape, faces))
+    near, below = np.zeros(shape, np.float32), np.zeros(shape, np.float32)
+    rows, columns = np.mgrid[0:shape[0], 0:shape[1]].astype(np.float32)
+    zone = np.zeros(shape, np.float32)
+    for face in marked:
+        _, _, d, e, n = finish_axes(face.marks)
+        contour = face.marks["faceContour"].astype(np.float64)
+        outline = np.vstack([contour, contour[-1] - 1.75 * d * n, contour[0] - 1.75 * d * n])
+        inside = np.zeros(shape, np.uint8)
+        cv2.fillPoly(inside, [np.round(outline).astype(np.int32)], 255)
+        inside = cv2.GaussianBlur(inside.astype(np.float32) / 255.0, (0, 0), max(1.0, 0.02 * d))
+        # The neck: under the middle of the outline, and on a turned head further to the near side.
+        _, side, turn = finish_turn(face.marks)
+        under_face = contour.mean(axis=0) + FINISH_NECK * d * n - side * turn * 0.54 * d * e
+        _dab(inside, under_face, 1.00 * d, 0.88 * d, direction=e, power=5.0)
+        zone = np.maximum(zone, inside)
+        # around this head (its hair), nothing but the zone counts; from under the neck down, the body's skin does
+        x, y, w, h = face
+        _dab(near, (x + w / 2, y + h * 0.45), 1.15 * w, 1.35 * w, power=6.0)
+        chin = contour[np.argmax(contour @ n)]
+        level = (columns - float(chin[0])) * float(n[0]) + (rows - float(chin[1])) * float(n[1])
+        below = np.maximum(below, _ease(level, 0.6 * d, 1.1 * d))
+    body = np.maximum(1 - near, below)
+    return np.maximum(np.maximum(skin, member) * zone, reach * alike * body)
+
+
+def finish_lips(shape, marks, d):
+    """The lips (0-1, without an open mouth's teeth), how near the seam between them each place is (0-1), and whether
+    the mouth is open."""
+    outer, inner = np.round(marks["outerLips"]).astype(np.int32), np.round(marks["innerLips"]).astype(np.int32)
+    lips = np.zeros(shape, np.uint8)
+    cv2.fillPoly(lips, [outer], 255)
+    is_open = cv2.contourArea(inner) >= FINISH_OPEN * max(1.0, cv2.contourArea(outer))
+    seam = np.zeros(shape, np.uint8)
+    cv2.polylines(seam, [inner], True, 255, max(1, int(0.012 * d)))
+    if is_open:   # the opening and a rim round it, so that nothing of the feathered lips reaches the teeth
+        opening = np.zeros(shape, np.uint8)
+        cv2.fillPoly(opening, [inner], 255)
+        rim = odd(max(3, round(0.04 * d)))
+        lips[cv2.dilate(opening, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (rim, rim))) > 0] = 0
+    else:
+        cv2.fillPoly(seam, [inner], 255)
+    lips = cv2.GaussianBlur(lips.astype(np.float32) / 255.0, (0, 0), max(0.6, 0.008 * d))
+    seam = cv2.GaussianBlur(seam.astype(np.float32) / 255.0, (0, 0), max(1.0, 0.035 * d))
+    return lips, seam / max(float(seam.max()), 1e-6), is_open
+
+
+def finish_face(face, light, zone, shape, how, maps):
+    """One face's blush, lip colour, highlights and lip gloss drawn into `maps` (each 0-1), placed by its landmarks and,
+    for the nose's tip and the lips, by the photo's own highlights there."""
+    marks = face.marks
+    eye_l, eye_r, d, e, n = finish_axes(marks)
+    m = marks["medianLine"].astype(np.float64)
+    outer = marks["outerLips"].astype(np.float64)
+    corners = sorted(outer, key=lambda point: float(point @ e))
+    lip_way = (corners[-1] - corners[0]) / max(1e-6, float(np.hypot(*(corners[-1] - corners[0]))))
+    lips_mid = outer.mean(axis=0)
+    # Vision's median line hugs the far outline of a turned head: the chin is taken from under the lips' middle, and
+    # the nose's tip from the photo's own sparkle on the side the nose points away from.
+    turned, side, turn = finish_turn(marks)
+    tip = m[3] + 0.28 * (m[4] - m[3])
+    chin = lips_mid + 0.62 * float((m[9] - lips_mid) @ n) * n
+    # The cheeks: on a head turned away, the far one is narrower and everything sits a little towards the turn; `side`
+    # is the way the nose points (-1: the picture's left), `turn` how much of that layout to use (0: facing the camera).
+    far, near = (eye_l, eye_r) if side < 0 else (eye_r, eye_l)
+    mix = lambda facing, away: facing + (away - facing) * turn
+    cheek_far, cheek_near = far + 0.47 * d * n + side * mix(0.0, 0.06) * d * e, near + 0.47 * d * n + side * mix(0.0, 0.02) * d * e
+    blush = np.zeros(shape, np.float32)
+    for centre, along, across, amount in ((cheek_far, mix(0.23, 0.20), mix(0.16, 0.15), 0.50),
+                                          (cheek_near, mix(0.23, 0.26), mix(0.16, 0.17), 0.50), (tip, 0.07, 0.07, 0.22),
+                                          (chin, 0.12, 0.09, 0.20)):
+        _dab(blush, centre, along * d, across * d, direction=e, amount=amount * how["blush"])
+    if how["flush"] > 0:   # the sun's, or one's own: a band over the bridge of the nose from cheek to cheek
+        _dab(blush, m[2], 0.50 * d, 0.11 * d, direction=e, amount=0.30 * how["flush"])
+    np.maximum(maps["blush"], blush * np.clip(zone * 1.2, 0, 1), out=maps["blush"])
+
+    lips, seam, is_open = finish_lips(shape, marks, d)
+    np.maximum(maps["lip"], 0.40 * how["lip"] * lips * (0.35 + 0.65 * seam), out=maps["lip"])
+
+    bridge = np.array([_slide(light, m[1] + t * (m[3] - m[1]), e, 0.03 * d) - 0.25 * turned * 0.05 * d * e
+                       for t in np.linspace(-0.42, 0.80, 11)])
+    for axis in range(2):
+        bridge[:, axis] = np.convolve(np.pad(bridge[:, axis], 1, mode="edge"), [0.25, 0.5, 0.25], mode="valid")
+    tip_light = _peak(light, tip - 0.45 * turned * d * e, 0.11 * d)
+    chin_light = _peak(light, chin, 0.05 * d)
+    bow = m[5] - 0.022 * d * n
+    sharp = {name: np.zeros(shape, np.float32) for name in ("bridge", "tip", "bow")}
+    _stroke(sharp["bridge"], bridge, 0.015 * d * how["wide"], power=2.4, fade=0.32)
+    _dab(sharp["tip"], tip_light, 0.024 * d * how["wide"], 0.021 * d * how["wide"], direction=e, power=2.6)
+    _dab(sharp["bow"], bow, 0.030 * d, 0.011 * d, direction=lip_way, power=2.4)
+    soft = np.zeros(shape, np.float32)
+    # cheekbones: the near one's sheen runs out towards the ear; the far one's, seen from the side, down its outline
+    arc = how["arc"]
+    _dab(soft, far + mix(0.36, 0.34) * d * n + side * mix(0.10, 0.20) * d * e, mix(0.10, 0.085) * d * arc,
+         mix(0.043, 0.040) * d * math.sqrt(arc), direction=side * mix(0.94, -0.80) * e + mix(-0.34, 0.60) * n, amount=0.68)
+    _dab(soft, near + 0.36 * d * n - side * 0.10 * d * e, mix(0.10, 0.120) * d * arc, mix(0.043, 0.046) * d * math.sqrt(arc),
+         direction=-side * 0.94 * e - 0.34 * n, amount=0.68)
+    _dab(soft, chin_light, 0.050 * d, 0.040 * d, direction=e, amount=0.55)
+    if how["brow"] > 0:   # the brow bones: under the outer half of each brow, along it
+        for brow in (marks.get("leftEyebrow"), marks.get("rightEyebrow")):
+            if brow is None or len(brow) < 4:
+                continue
+            brow = np.array(sorted(brow.astype(np.float64), key=lambda point: float(point @ e)))
+            outer_half = brow[:len(brow) // 2] if float(brow.mean(axis=0) @ e) < float(((eye_l + eye_r) / 2) @ e) else brow[len(brow) // 2:]
+            along = outer_half[-1] - outer_half[0]
+            _dab(soft, outer_half.mean(axis=0) + 0.085 * d * n, 0.085 * d, 0.026 * d,
+                 direction=along if float(np.hypot(*along)) > 1 else e, amount=0.5 * how["brow"] / max(how["soft"], 1e-6))
+    if how["contour"] > 0:   # the shade under the cheekbones, from the ear's side down towards the mouth's corner
+        shade = np.zeros(shape, np.float32)
+        _dab(shade, far + 0.70 * d * n + side * mix(0.22, 0.14) * d * e, mix(0.16, 0.11) * d, 0.05 * d,
+             direction=side * 0.80 * e - 0.60 * n, amount=0.25 * how["contour"])
+        _dab(shade, near + 0.70 * d * n - side * 0.22 * d * e, 0.16 * d, 0.05 * d, direction=-side * 0.80 * e - 0.60 * n,
+             amount=0.25 * how["contour"])
+        np.maximum(maps["shade"], shade * np.clip(zone * 1.2, 0, 1), out=maps["shade"])
+    np.maximum.reduce([maps["light"], how["sharp"] * sharp["bridge"], how["sharp"] * sharp["tip"],
+                       0.5 * how["sharp"] * sharp["bow"], how["soft"] * soft], out=maps["light"])
+    np.maximum.reduce([maps["spark"], 0.30 * how["spark"] * sharp["bridge"] ** 1.5, 0.50 * how["spark"] * sharp["tip"] ** 1.5,
+                       0.15 * how["spark"] * sharp["bow"] ** 1.5], out=maps["spark"])
+
+    if how["gloss"] > 0:
+        gloss = np.zeros(shape, np.float32)
+        if is_open:   # the lower lip's middle, from the lips themselves: Vision's median line may sit on the teeth
+            lower = [point for point in outer if float((point - lips_mid) @ n) > 0]
+            under_lip = min(lower, key=lambda point: abs(float((point - lips_mid) @ e))) if lower else lips_mid
+            inner = marks["innerLips"].astype(np.float64)
+            inner_low = max(inner, key=lambda point: float((point - lips_mid) @ n))
+            start = (under_lip + inner_low) / 2
+        else:
+            start = m[6] + 0.52 * (m[8] - m[6])
+        spot = _peak(light, start, 0.05 * d, only=lips)
+        _dab(gloss, spot, 0.050 * d, 0.0105 * d, direction=lip_way)
+        _dab(gloss, spot - side * 0.085 * d * lip_way + 0.012 * d * n, 0.022 * d, 0.0075 * d, direction=lip_way, power=2.4, amount=0.85)
+        if not is_open:
+            _dab(gloss, m[5] + 0.040 * d * n - side * 0.02 * d * lip_way, 0.026 * d, 0.0065 * d, direction=lip_way, power=2.4, amount=0.7)
+        np.maximum(maps["gloss"], 0.58 * how["gloss"] * gloss * np.clip(lips * 1.5, 0, 1), out=maps["gloss"])
+
+
+def _tint(color, alpha):
+    """A flat colour with `alpha` (0-1) as an RGBA image."""
+    image = np.empty(alpha.shape + (4,), np.uint8)
+    image[..., 0], image[..., 1], image[..., 2] = color
+    image[..., 3] = to8(alpha)
+    return Image.fromarray(image, "RGBA")
+
+
+def module_skin_finish(project, args):
+    label, how = FINISHES[args.skin_finish]
+    if existing(project, FINISH_PREFIX):
+        say(f"[SKIP] --skin-finish {args.skin_finish}: the project has a skin finish; its layers' opacities set the "
+            f"strength, and deleting its folder makes room for another")
+        return
+    faces = project.faces()
+    skin = project.skin()[0] if faces else np.zeros((project.height, project.width), np.uint8)
+    core = skin > 128
+    if not faces or core.sum() < 100:
+        warn("--skin-finish: no face or skin found, so nothing was added")
+        return
+    shape = (project.height, project.width)
+    under = project.composite_under("finish")
+    marked = [face for face in landmark_faces(faces) if finish_complete(face.marks)]
+    d = max((finish_axes(face.marks)[2] for face in marked), default=project.face_width() / 2.3)
+    zone = finish_zone(project, under, faces)
+    if how["shine"] > 0:   # the skin's white points are not of its colour, so the zone has holes there: a matte skin
+        size = odd(max(3, round(0.09 * d)))  # has none of them left, so the holes are closed, but for eyes and mouth
+        closed = cv2.morphologyEx(zone, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+        zone = np.maximum(zone, closed * (1 - finish_openings(shape, faces)))
+    zone = cv2.GaussianBlur(zone, (0, 0), max(0.8, 0.012 * d))
+    strength = min(1.0, args.strength)
+    lab = _lab(under)
+    people = _people(project)
+    features = cv2.GaussianBlur(feature_mask(shape, faces).astype(np.float32) / 255.0, (0, 0), max(1.0, 0.01 * d))
+    grain_size = min(20.0, max(0.5, min(project.width, project.height) / 2000.0))
+    seed = uuid.UUID(project.manifest["documentID"]).int % 2 ** 32
+
+    # What the skin is like: how blown its lit side is, and how yellow against its red.
+    lit = float(np.percentile(luma(under)[core] * 255.0, 90))
+    blown = float(np.clip((lit - FINISH_LIT[0]) / (FINISH_LIT[1] - FINISH_LIT[0]), 0, 1))
+    tone = np.median(lab[core], axis=0)
+    fair = float(_ease(np.float32(tone[0]), 55, 70))
+    pink = fair * float(np.clip((tone[2] - tone[1] + 1.0) / 2.0, 0, 1)) * how["pink"]   # 1: fair and yellow, pulled to pink
+    goal = (80.0, float(tone[1] + 0.8 * pink + 2.0 * how["warm"]), float(tone[2] - 3.9 * pink + 5.0 * how["warm"]))
+    say(f"[OK] 肤质 · {label}: the skin's lit side is at {lit:.0f} of 255 (pressed from {FINISH_LIT[0]:.0f}, in full from "
+        f"{FINISH_LIT[1]:.0f}: {round(100 * blown)}%); its colour a {tone[1]:+.1f} b {tone[2]:+.1f} "
+        f"(pulled towards pink by {round(100 * pink)}%)")
+
+    folder = project.folder(f"{FINISH_PREFIX} 肤质 · {label} (关掉文件夹看修前 · 各层不透明度调强弱)")
+    children, drawn = [], under
+
+    def blended(source, coverage, mode):
+        return blend(drawn, source, coverage.astype(np.float32), mode)
+
+    def adjust_layer(name, settings, mode="Normal", mask=None, opacity=1.0):
+        """A curve, a blur or a grain over what is drawn so far, through `mask` (0-1) when there is one."""
+        nonlocal drawn
+        opacity = round(opacity * strength, 3)
+        children.append(project.adjustment_layer(name, settings, blend=mode, opacity=opacity, parent=folder,
+                                                 mask=None if mask is None else Image.fromarray(to8(mask))))
+        coverage = np.full(shape, opacity, np.float32) if mask is None else mask * opacity
+        result = (ci_gaussian(drawn, float(settings["blurRadius"])) if settings["kind"] == "Gaussian Blur"
+                  else adjusted(drawn, settings))
+        drawn = blended(result, coverage, mode)
+
+    def paint_layer(name, color, alpha, mode):
+        nonlocal drawn
+        children.append(project.pixel_layer(name, _tint(color, alpha), blend=mode, opacity=round(strength, 3), parent=folder))
+        source = np.broadcast_to(np.array(color, np.float32) / 255.0, drawn.shape)
+        drawn = blended(source, alpha * strength, mode)
+
+    # ① the skin: the whites pressed, its lightness and colour, the yellow light taken out, pulled to one hue
+    press = blown * how["press"]
+    if press >= 0.05:
+        adjust_layer("① 压白 · 受光皮肤压回中亮 (曲线 · 明度 · 蒙版可擦改)", _channel_curves(
+            [(0, 0), (140, 140), (180, 180 - 5 * press), (210, 210 - 13 * press), (235, 235 - 22 * press),
+             (255, 255 - 30 * press)]), "Luminosity", zone)
+    if how["tan"] > 0:
+        tan = how["tan"]
+        adjust_layer("① 压低肤色明度 · 肤色更厚 (曲线 · 蒙版可擦改)", _channel_curves(
+            [(0, 0), (128, 128 - 12 * tan), (200, 200 - 14 * tan), (255, 255 - 9 * tan)]), "Normal", zone)
+    if pink * how["even"] >= 0.05:
+        amount = pink * how["even"]
+        yellow = _ease((lab[..., 2] - lab[..., 1]) - (goal[2] - goal[1]), 1.5, 9.5)
+        adjust_layer("① 去黄 · 皮肤上的黄光收一点 (曲线 · 蓝通道 · 蒙版可擦改)", _channel_curves(
+            [(0, 0), (255, 255)], blue=[(0, 0), (120, 120 + 2 * amount), (180, 180 + 8 * amount), (230, 230 + 8 * amount),
+                                        (255, 255)]), "Normal", zone * (0.55 + 0.45 * yellow))
+    if how["warm"] > 0:
+        warm = how["warm"]
+        adjust_layer("① 蜜糖色 · 肤色往暖里推 (曲线 · 红蓝通道 · 蒙版可擦改)", _channel_curves(
+            [(0, 0), (255, 255)], red=[(0, 0), (128, 128 + 6 * warm), (255, 255)],
+            blue=[(0, 0), (128, 128 - 10 * warm), (255, 255 - 6 * warm)]), "Normal", zone)
+    if how["even"] > 0:
+        target = cv2.cvtColor(np.array([[goal]], np.float32), cv2.COLOR_LAB2RGB)[0, 0]
+        yellower = _ease((lab[..., 2] - goal[2]) - (lab[..., 1] - goal[1]), 1.5, 8.0)
+        cover = (0.10 + 0.50 * yellower) * how["even"]
+        if how["shine"] > 0:   # white points have no colour: pressed back, they are gray until they are given the skin's
+            cover = np.maximum(cover, 0.85 * _ease(lab[..., 0], 80, 92) * (1 - _ease(np.hypot(lab[..., 1], lab[..., 2]), 6, 14))
+                               * (1 - finish_openings(shape, faces)))   # never teeth or the eyes' whites
+        paint_layer("① 匀肤色 · 发黄的地方拉回本来的肤色 (颜色模式 · 可擦改)", tuple(int(v) for v in to8(np.clip(target, 0, 1))),
+                    np.clip(zone * (1 - 0.8 * features) * cover, 0, 1), "Color")
+    level = float(np.median(luma(drawn)[core]))    # the skin as it now is, 0-1
+    if how["shine"] > 0:
+        middle = 255.0 * level
+        adjust_layer("① 去油光 · 比肤色亮的地方收回来 (曲线 · 明度 · 蒙版可擦改)", _channel_curves(
+            [(0, 0), (middle, middle), (255, middle + (255 - middle) * (1 - how["shine"]))]), "Luminosity", zone)
+    lift = float(np.clip(FINISH_LIFT[0] / max(1e-3, math.sqrt(level) - level), FINISH_LIFT[1], 1))
+    white = float(np.clip(FINISH_WHITE[0] / max(1e-3, 1 - level), FINISH_WHITE[1], 1))
+    say(f"[OK] 肤质 · {label}: the skin now sits at {level:.2f} of white; highlights and blush at {round(100 * lift)}%, "
+        f"the white points at {round(100 * white)}% of what they are on skin at 0.785")
+    if how["soften"] > 0:
+        radius = round(max(1.5, 0.018 * project.face_width()), 1)
+        adjust_layer(f"① 柔化明暗 · 皮肤上的光过渡更顺 (高斯模糊调整层 {radius}px · 蒙版可擦改)",
+                     adjustment("Gaussian Blur", blurRadius=radius), "Normal", zone * (1 - 0.85 * features), how["soften"])
+    # ③ the picture: its blacks, its highlights, its colour; the people lit, the background lowered
+    if how["blacks"] > 0:   # hair, lashes, brows: not the skin, which on a dark face is as dark
+        points = [(0, 0), (24, 12), (48, 37), (80, 73), (110, 107), (128, 128), (255, 255)]
+        adjust_layer("③ 压实黑场 · 头发睫毛眉毛变实 (曲线 · 明度 · 皮肤除外)", _channel_curves(
+            [(x, x - (x - y) * min(1.5, how["blacks"])) for x, y in points]), "Luminosity", 1 - zone)
+    if how["lift"] > 0:
+        up = how["lift"]
+        adjust_layer("③ 抬黑场 · 暗部留一点灰，不发死 (曲线)", _channel_curves(
+            [(0, 12 * up), (40, 40 + 7 * up), (110, 110 + 2 * up), (160, 160), (255, 255)]))
+    if how["roll"] > 0:
+        adjust_layer("③ 高光滚降 · 亮部更柔 (曲线)", _channel_curves(
+            [(0, 0), (190, 190), (225, 225 - 4 * how["roll"]), (255, 255 - 11 * how["roll"])]))
+    if how["crisp"] > 0:
+        adjust_layer("③ 反差 · 利落一点 (曲线)", _channel_curves(
+            [(0, 0), (64, 64 - 8 * how["crisp"]), (192, 192 + 8 * how["crisp"]), (255, 255)]))
+    if how["tint"] > 0:
+        t = how["tint"]
+        adjust_layer("③ 胶片色 · 暖调，暗部带一点青绿 (曲线 · 三通道)", _channel_curves(
+            [(0, 0), (255, 255)], red=[(0, 0), (128, 128 + 3 * t), (255, 255)],
+            green=[(0, 3 * t), (128, 128), (255, 255 - t)], blue=[(0, 9 * t), (128, 128 - 5 * t), (255, 255 - 10 * t)]))
+    if how["fill"] > 0 and people is not None:
+        fill = how["fill"]
+        adjust_layer("③ 闪光补光 · 人物打亮打平 (曲线 · 人物蒙版可擦改)", _channel_curves(
+            [(0, 0), (48, 48 + 12 * fill), (128, 128 + 26 * fill), (208, 208 + 18 * fill), (255, 255)]), "Normal", people)
+    if how["back"] > 0 and people is not None:
+        adjust_layer("③ 背景压一点明度 (曲线 · 背景蒙版可擦改)", _channel_curves(
+            [(0, 0), (128, max(40.0, 128 - 11 * how["back"])), (255, max(150.0, 255 - 17 * how["back"]))]), "Normal",
+            cv2.GaussianBlur(1 - people, (0, 0), max(1.0, 0.01 * d)))
+    if (how["back"] > 0 or how["fill"] > 0) and people is None:
+        say("[NOTE] 肤质: no person matte, so the layers that light the people and lower the background were left out")
+    # ④ ⑤ ② the blush, the lips and the highlights, placed by each face's landmarks
+    if marked:
+        light = cv2.GaussianBlur(lab[..., 0], (0, 0), max(0.8, 0.012 * d))
+        maps = {name: np.zeros(shape, np.float32) for name in ("blush", "lip", "light", "shade", "spark", "gloss")}
+        shade_gain = float(np.clip(0.169 / max(1e-3, level * (1 - level)), 0.5, 1))   # Soft Light darkens mid tones most
+        on_this_skin = dict(how, blush=how["blush"] * lift, flush=how["flush"] * lift, sharp=how["sharp"] * lift,
+                            soft=how["soft"] * lift, brow=how["brow"] * lift, contour=how["contour"] * shade_gain,
+                            spark=how["spark"] * white)
+        for face in marked:
+            finish_face(face, light, zone, shape, on_this_skin, maps)
+        if maps["blush"].max() > 0:
+            paint_layer("④ 蜜桃血色 · 苹果肌 鼻头 下巴 (柔光 · 可擦改)", how["blush_color"], maps["blush"], "Soft Light")
+        if maps["lip"].max() > 0:
+            paint_layer("⑤ 唇色 · 唇内侧加深橘粉 (柔光 · 可擦改)", FINISH_LIP, maps["lip"], "Soft Light")
+        if how["light_color"] is not None and maps["light"].max() > 0:
+            paint_layer("② 暖色高光 · 鼻梁 颧骨 下巴 (柔光 · 可擦改)", how["light_color"], maps["light"], "Soft Light")
+        elif maps["light"].max() > 0 or maps["shade"].max() > 0:
+            gray = to8(0.5 + 0.5 * maps["light"] - 0.5 * maps["shade"])
+            name = "② 微高光 · 鼻梁 鼻头 颧骨 下巴 唇峰" if maps["shade"].max() == 0 else "② 骨相光影 · 鼻梁 颧骨 眉骨的光，颧骨下的影"
+            children.append(project.pixel_layer(f"{name} (50% 灰柔光 · 可擦改)", Image.fromarray(np.dstack([gray] * 3), "RGB"),
+                                                blend="Soft Light", opacity=round(strength, 3), parent=folder))
+            drawn = blended((gray.astype(np.float32) / 255.0)[..., None].repeat(3, axis=2), np.full(shape, strength, np.float32),
+                            "Soft Light")
+        if maps["spark"].max() > 0:
+            paint_layer("② 高光点 · 鼻梁细线和鼻头再点一层白 (正常 · 调不透明度)",
+                        (255, 255, 255) if how["light_color"] is None else (255, 244, 224), maps["spark"], "Normal")
+        if maps["gloss"].max() > 0:
+            paint_layer("⑤ 水光唇 · 下唇和唇峰的短条高光 (正常 · 调不透明度)", (255, 255, 255), maps["gloss"], "Normal")
+    elif any(how[step] > 0 for step in ("blush", "flush", "lip", "sharp", "soft", "brow", "contour", "spark", "gloss")):
+        warn("--skin-finish: no face landmarks (Apple Vision is needed for them), so the layers placed on the face were "
+             "left out: the blush, the lip colour, the highlights and the lip gloss. The tone layers were made")
+    # ⑥ over it: a soft focus on the skin's highlights only, a fine grain on the skin, the film's softness and grain
+    if how["bloom"] > 0:
+        radius = round(min(250.0, max(2.0, FINISH_BLOOM * how["radius"] * project.face_width())), 1)
+        mask = zone * (1 - 0.75 * features) * _ease(_lum(drawn), 0.69 * level, level)   # the skin's own lit side
+        adjust_layer(f"⑥ 高光柔焦 · 高斯模糊调整层 {radius}px (滤色 · 只在皮肤高光 · 蒙版可擦改)",
+                     adjustment("Gaussian Blur", blurRadius=radius), "Screen", mask, how["bloom"])
+    if how["velvet"] > 0:
+        size = round(max(0.5, 0.6 * grain_size), 2)
+        adjust_layer(f"⑥ 细绒颗粒 · 皮肤上留一层细颗粒 (Grain {size}px · 蒙版可擦改)", adjustment("Grain", grainSettings={
+            "amount": round(7 * how["velvet"], 1), "size": size, "roughness": 60, "seed": seed}), "Normal", zone)
+    if how["haze"] > 0:
+        radius = round(max(0.8, min(project.width, project.height) / 1400.0), 1)
+        adjust_layer(f"⑥ 整体柔一点 · 去掉数码的锐 (高斯模糊调整层 {radius}px)", adjustment("Gaussian Blur", blurRadius=radius),
+                     "Normal", None, how["haze"])
+    if how["grain"] > 0:
+        size = round(min(20.0, 1.3 * grain_size), 2)
+        adjust_layer(f"⑥ 胶片颗粒 · 整幅 (Grain {size}px · 双击调整)", adjustment("Grain", grainSettings={
+            "amount": round(11 * how["grain"], 1), "size": size, "roughness": 65, "seed": seed}))
+    if not children:
+        project.added.remove(folder)
+        say(f"[NOTE] 肤质 · {label}: this skin needs none of it, so nothing was added")
+        return
+    project.put("finish", [folder] + children)
+    if not args.no_checks:
+        box = face_crop(project)
+        project.finish_check = (to8(under[box]), to8(drawn[box]))
+
+
 DREAM_MODE = "Screen"
 
 
@@ -4854,6 +5409,7 @@ MODULES = [
     ("neutral_gray", module_neutral_gray),
     ("dual_curves", module_dual_curves),
     ("eyes", module_eyes),
+    ("skin_finish", module_skin_finish),  # over the retouched skin and its light, under the grade
     ("look", module_look),
     ("glow", module_glow),
     ("grain", module_grain),
@@ -4927,8 +5483,9 @@ def write_checks(project, path):
     written = []
     sheet = []
 
-    # glow.jpg and look.jpg: the whole frame before and after, side by side.
-    for name, check in (("glow.jpg", project.glow_check), ("look.jpg", project.look_check)):
+    # finish.jpg: the faces before and after a skin finish; glow.jpg and look.jpg: the whole frame, side by side.
+    for name, check in (("finish.jpg", project.finish_check), ("glow.jpg", project.glow_check),
+                        ("look.jpg", project.look_check)):
         if not check:
             continue
         before, after = check
@@ -5112,6 +5669,14 @@ def parse_args(argv):
     parser.add_argument("--look", choices=sorted(LOOKS),
                         help="color grade, as a folder of live adjustment layers: airy (日系清透), film (胶片暖调), "
                              "cool-fair (冷白皮), creamy (奶油肌), hk (港风), bw (黑白); --strength sets the folder's opacity")
+    parser.add_argument("--skin-finish", choices=sorted(FINISHES),
+                        help="the skin's finish, as a folder of layers a retoucher would make by hand, each to turn "
+                             "down or off: dewy (水润晶莹: blown skin pressed back, micro highlights, peach blush, glossy "
+                             "lips, a soft focus on the highlights), velvet (绒雾奶绒: soft matte, no shine, a fine grain), "
+                             "satin (缎光丝绸: a wide low light along the bones), raw (原生活人感: as little as possible), "
+                             "film (胶片颗粒: rolled-off highlights, raised blacks, warm, grain), flash (冷白瓷: lit flat "
+                             "and cool white, the background dropped) or bronze (蜜糖琥珀: lower, warmer skin, golden "
+                             "highlights). --strength under 1 turns every layer down")
     parser.add_argument("--glow", action="append", nargs="?", const=glow_spec("mist"), type=glow_spec,
                         metavar="STYLE[:COLOR[,COLOR]]",
                         help="glow layer, repeatable: mist (default; highlights bloom, shadows stay deep), halation "
@@ -5205,7 +5770,7 @@ def run(args):
         image.save(target, **({"quality": 92} if target.lower().endswith((".jpg", ".jpeg")) else {}))
         say(f"[OK] Rendered {target} ({image.width}x{image.height}, {time.time() - rendered:.1f}s)")
     if (project.skin_changed or project.paintings or project.spots or project.glow_check or project.look_check
-            or project.light_check or project.light_look) and not args.no_checks:
+            or project.finish_check or project.light_check or project.light_look) and not args.no_checks:
         if args.progress:
             say("[STEP] checks")
         for check in write_checks(project, path):

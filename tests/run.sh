@@ -1262,6 +1262,194 @@ suite_light() {  # --ai-light: a first pass of dodge & burn, painted on a gray l
     "$PY" "$HERE/bench.py" lightcheck "$PHOTO" 2>&1 | grep -v XNNPACK
 }
 
+suite_finish() {  # --skin-finish: the skin's finish, one folder of layers placed by the face's landmarks
+    build --init "$PHOTO" --comp base.comp --no-checks --render base.png > /dev/null 2>&1
+    build --init "$PHOTO" --comp f.comp --skin-finish dewy --render f.render.png > dewy.log 2>&1; want 0 $? "--skin-finish dewy on a new project"
+    has "...says what it found of the skin" grep -m1 "肤质 · 水润晶莹: the skin's lit side is at" dewy.log
+    [ -s f.checks/finish.jpg ] && echo "  ok: ...check image finish.jpg" || echo "  BAD: no finish.jpg"
+    validate f.comp
+    inside f.comp "its layers, in the order of the steps" "💎" "⑥ 高光柔焦" "⑤ 水光唇" "② 高光点" "② 微高光" "⑤ 唇色" \
+        "④ 蜜桃血色" "③ 背景" "③ 压实黑场" "① 匀肤色" "① 去黄" "① 压白"
+    "$PY" - "$S" "$PHOTO" <<'EOF' 2>&1 | grep -v XNNPACK
+import json, os, sys
+import numpy as np
+from PIL import Image
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+import cv2
+import retouch_builder as rb
+say = lambda ok, text: print(f"  {'ok' if ok else 'BAD'}: {text}")
+manifest = json.load(open("f.comp/manifest.json"))
+layers = {l["name"].split(" (")[0]: l for l in manifest["layers"]}
+kind = lambda l: (l.get("adjustment") or {}).get("kind", "pixels")
+facts = [(layers["① 压白 · 受光皮肤压回中亮"], "Curves", "Luminosity"), (layers["① 匀肤色 · 发黄的地方拉回本来的肤色"], "pixels", "Color"),
+         (layers["② 微高光 · 鼻梁 鼻头 颧骨 下巴 唇峰"], "pixels", "Soft Light"), (layers["② 高光点 · 鼻梁细线和鼻头再点一层白"], "pixels", "Normal")]
+say(all(kind(l) == k and l["blendMode"] == b for l, k, b in facts), "the press is a Luminosity curve, the evening a Color layer, the highlights Soft Light and white")
+bloom = next(l for l in manifest["layers"] if l["name"].startswith("⑥"))
+say(kind(bloom) == "Gaussian Blur" and bloom["blendMode"] == "Screen" and bloom.get("maskFile") and 0.1 < bloom["opacity"] < 0.2,
+    f"the soft focus is a live blur in Screen under a mask, at {bloom['opacity']:.2f}")
+image = lambda l: np.asarray(Image.open(f"f.comp/images/{l['imageFile']}"))
+mask = lambda l: np.asarray(Image.open(f"f.comp/images/{l['maskFile']}").convert("L")).astype(np.float32) / 255
+photo = np.asarray(Image.open(sys.argv[2]).convert("RGB"))
+faces, small = rb.detect(photo)
+marks = faces[0].marks
+# an open mouth: the lip colour and the gloss keep off the teeth
+teeth = np.zeros(photo.shape[:2], np.uint8)
+cv2.fillPoly(teeth, [np.round(marks["innerLips"]).astype(np.int32)], 255)
+teeth = cv2.erode(teeth, np.ones((5, 5), np.uint8)) > 0
+lips = np.zeros(photo.shape[:2], np.uint8)
+cv2.fillPoly(lips, [np.round(marks["outerLips"]).astype(np.int32)], 255)
+is_open = cv2.contourArea(np.round(marks["innerLips"]).astype(np.int32)) >= rb.FINISH_OPEN * cv2.contourArea(np.round(marks["outerLips"]).astype(np.int32))
+lip, gloss = image(layers["⑤ 唇色 · 唇内侧加深橘粉"])[..., 3], image(layers["⑤ 水光唇 · 下唇和唇峰的短条高光"])[..., 3]
+say(is_open and teeth.sum() > 50 and lip[teeth].max() <= 2 and gloss[teeth].max() <= 2 and lip[lips > 0].max() > 40,
+    f"a smile showing teeth: the lip colour (up to {lip[lips > 0].max()} of 255 on the lips) and the gloss stay off them")
+say(gloss[lips == 0].max() <= 8 and gloss.max() > 60, "the gloss is on the lips only")
+# the skin's layers stay on skin: off the background, the hair and the clothes
+people = rb.person_matte(small, photo)
+parts = rb.parse_people(photo, faces, rb.parsing_model()) if rb.parsing_model() is not None else None
+press = mask(layers["① 压白 · 受光皮肤压回中亮"])
+outside = float(press[people < 0.2].mean())
+say(outside < 0.002 and press.max() > 0.9, f"the press's mask is on the skin ({100 * outside:.2f}% of the background)")
+if parts is not None:
+    hair, cloth = float(press[parts["hair"] > 200].mean()), float(press[parts["clothes"] > 200].mean())
+    say(hair < 0.03 and cloth < 0.01, f"...{100 * hair:.1f}% on the hair, {100 * cloth:.1f}% on the clothes")
+light = image(layers["② 微高光 · 鼻梁 鼻头 颧骨 下巴 唇峰"])[..., 0].astype(np.float32)
+say(abs(float(np.median(light)) - 128) <= 1 and light.max() > 150 and float((light > 131).mean()) < 0.01,
+    f"the highlight layer is 50% gray but for {100 * float((light > 131).mean()):.2f}% of it")
+eyes = sorted((marks["leftEye"].mean(0), marks["rightEye"].mean(0)), key=lambda q: q[0])
+d = float(np.hypot(*(eyes[1] - eyes[0])))
+m = marks["medianLine"]
+rows, columns = np.nonzero(light > 200)
+bridge = np.c_[columns, rows].astype(np.float32)
+near_nose = np.min(np.hypot(*(bridge[:, None, :] - m[None, 1:5, :]).transpose(2, 0, 1)), axis=1) < 0.35 * d
+say(len(bridge) > 20 and near_nose.mean() > 0.95, f"its brightest marks are on the nose ({100 * near_nose.mean():.0f}%)")
+# the picture: the face changed, the light it has is still its own, the folder off is the photo
+after = np.asarray(Image.open("f.render.png").convert("RGB")).astype(np.float32)
+before = np.asarray(Image.open("base.png").convert("RGB")).astype(np.float32)
+skin = rb.skin_mask(photo, faces, people, parts)[0] > 128
+change = np.abs(after - before).max(axis=2)
+say(float(change[skin].mean()) > 2 and float((after[skin].max(axis=1) >= 254).mean()) <= float((before[skin].max(axis=1) >= 254).mean()) + 1e-4,
+    f"the skin changes by {change[skin].mean():.1f} levels on average, and none of it is newly blown")
+for layer in manifest["layers"]:
+    if layer["name"].startswith("💎"):
+        layer["isVisible"] = False
+json.dump(manifest, open("f.comp/manifest.json", "w"), ensure_ascii=False)
+EOF
+    build --comp f.comp --render off.png > /dev/null 2>&1
+    "$PY" -c "
+import numpy as np; from PIL import Image
+a, b = (np.asarray(Image.open(n).convert('RGB')).astype(int) for n in ('off.png', 'base.png'))
+print('  ok: with its folder off the picture is the one before' if np.abs(a - b).max() == 0 else '  BAD: the folder off still changes the picture by %d' % np.abs(a - b).max())"
+    build --comp f.comp --skin-finish satin --no-checks > again.log 2>&1; want 0 $? "another finish on the same project"
+    has "...is not stacked on the first" grep -m1 "\[SKIP\] --skin-finish satin: the project has a skin finish" again.log
+    build --init "$PHOTO" --comp s.comp --skin-finish satin --no-checks > satin.log 2>&1; want 0 $? "satin"
+    has "...a light along the bones, with the shade under the cheekbones" grep -m1 "+ ② 骨相光影" satin.log
+    lacks "...without the white points and the lip gloss" grep -E "\+ (② 高光点|⑤ 水光唇)" satin.log
+    build --init "$PHOTO" --comp m.comp --skin-finish velvet --render m.png > velvet.log 2>&1; want 0 $? "velvet (soft matte)"
+    has "...takes the shine off" grep -m1 "+ ① 去油光" velvet.log
+    has "...softens the light on the skin and leaves a fine grain on it" grep -c -E "\+ (① 柔化明暗|⑥ 细绒颗粒)" velvet.log
+    lacks "...and adds no highlights" grep -E "\+ (② |⑤ 水光唇)" velvet.log
+    "$PY" - "$S" "$PHOTO" <<'EOF' 2>&1 | grep -v XNNPACK
+import json, os, sys
+import cv2, numpy as np
+from PIL import Image
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+import retouch_builder as rb
+photo = np.asarray(Image.open(sys.argv[2]).convert("RGB"))
+faces, _ = rb.detect(photo); marks = faces[0].marks
+teeth = np.zeros(photo.shape[:2], np.uint8)
+cv2.fillPoly(teeth, [np.round(marks["innerLips"]).astype(np.int32)], 255)
+teeth = cv2.erode(teeth, np.ones((5, 5), np.uint8)) > 0
+before, after = (np.asarray(Image.open(name).convert("RGB")).astype(int) for name in ("base.png", "m.png"))
+change = np.abs(after - before)[teeth]
+print(f"  {'ok' if change.mean() < 4 else 'BAD'}: ...its matte skin stops at the teeth (they change by {change.mean():.1f} levels)")
+layers = json.load(open("m.comp/manifest.json"))["layers"]
+grain = next(l for l in layers if l["name"].startswith("⑥ 细绒颗粒"))
+print(f"  {'ok' if grain['adjustment']['kind'] == 'Grain' and grain.get('maskFile') else 'BAD'}: ...the fine grain is a Grain layer under the skin's mask")
+EOF
+    for finish in raw film flash bronze; do
+        build --init "$PHOTO" --comp "$finish.comp" --skin-finish $finish --no-checks > "$finish.log" 2>&1; want 0 $? "$finish"
+    done
+    lacks "raw: nothing but the skin's tone and a flush" grep -E "\+ (②|③|⑤|⑥)" raw.log
+    has "film: highlights rolled off, blacks raised, its colours, grain over the picture" grep -c -E "\+ (③ 高光滚降|③ 抬黑场|③ 胶片色|⑥ 胶片颗粒)" film.log
+    has "flash: the people lit, the background dropped" grep -c -E "\+ (③ 闪光补光|③ 背景压一点明度)" flash.log
+    has "bronze: the skin lower and warmer, highlights of a warm colour" grep -c -E "\+ (① 压低肤色明度|① 蜜糖色|② 暖色高光)" bronze.log
+    "$PY" -c "
+import re
+count = lambda name, pattern: len(re.findall(pattern, open(name + '.log').read()))
+ok = count('film', r'\+ (③ 高光滚降|③ 抬黑场|③ 胶片色|⑥ 胶片颗粒)') == 4 and count('flash', r'\+ (③ 闪光补光|③ 背景压一点明度)') == 2 \
+    and count('bronze', r'\+ (① 压低肤色明度|① 蜜糖色|② 暖色高光)') == 3 and count('velvet', r'\+ (① 柔化明暗|⑥ 细绒颗粒)') == 2
+print('  ok: ...each of those layers is there' if ok else '  BAD: a layer of film, flash, bronze or velvet is missing')"
+    validate s.comp m.comp raw.comp film.comp flash.comp bronze.comp
+    build --init "$PHOTO" --comp h.comp --skin-finish dewy --strength 0.5 --no-checks > half.log 2>&1; want 0 $? "--strength 0.5"
+    "$PY" -c "
+import json
+layers = [l for l in json.load(open('h.comp/manifest.json'))['layers'] if l.get('parentID')]
+ok = len(layers) >= 9 and all(abs(l['opacity'] - (0.075 if l['name'].startswith('⑥') else 0.5)) < 0.006 for l in layers)
+print('  ok: ...every layer at half' if ok else '  BAD: opacities ' + str([l['opacity'] for l in layers]))"
+    build --init "$DATA/S92-40463.jpg" --comp dark.comp --skin-finish dewy --render dark.png > dark.log 2>&1; want 0 $? "a dark, evenly lit face"
+    lacks "...is neither pressed nor pulled to pink" grep -E "\+ (① 压白|① 去黄)" dark.log
+    has "...its highlights and blush turned down for the skin" grep -E "highlights and blush at [3-6][0-9]%" dark.log
+    "$PY" - "$S" "$DATA/S92-40463.jpg" <<'EOF' 2>&1 | grep -v XNNPACK
+import os, sys
+import numpy as np
+from PIL import Image
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+import retouch_builder as rb
+photo = np.asarray(Image.open(sys.argv[2]).convert("RGB"))
+faces, small = rb.detect(photo)
+skin = rb.skin_mask(photo, faces, rb.person_matte(small, photo), None)[0] > 200
+before, after = rb.luma(photo.astype(np.float32))[skin], rb.luma(np.asarray(Image.open("dark.png").convert("RGB")).astype(np.float32))[skin]
+shift = float(np.median(after) - np.median(before))
+print(f"  {'ok' if shift > -1.5 else 'BAD'}: ...and the layer for the blacks leaves the skin its lightness ({shift:+.1f} levels)")
+EOF
+    validate dark.comp
+    build --init "$DATA/jsc2020e032979.jpg" --comp four.comp --skin-finish dewy --no-checks > four.log 2>&1; want 0 $? "four people"
+    "$PY" - "$S" "$DATA/jsc2020e032979.jpg" <<'EOF' 2>&1 | grep -v XNNPACK
+import json, os, sys
+import numpy as np
+from PIL import Image
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+import retouch_builder as rb
+photo = np.asarray(Image.open(sys.argv[2]).convert("RGB"))
+faces, _ = rb.detect(photo)
+layer = next(l for l in json.load(open("four.comp/manifest.json"))["layers"] if l["name"].startswith("② 微高光"))
+light = np.asarray(Image.open(f"four.comp/images/{layer['imageFile']}"))[..., 0]
+lit = [int(light[int(y):int(y + h), int(x):int(x + w)].max()) for x, y, w, h in faces]
+print(f"  {'ok' if len(faces) == 4 and min(lit) > 150 else 'BAD'}: ...each face gets its highlights ({lit})")
+EOF
+    build --init "$PHOTO" --comp nv.comp --skin-finish dewy --no-vision --no-checks > nv.log 2>&1; want 0 $? "without Apple Vision"
+    has "...says which layers were left out" grep -m1 "\[WARN\] --skin-finish: no face landmarks" nv.log
+    lacks "...and places none by guess" grep -E "\+ (④|⑤|②)" nv.log
+    has "...the tone layers are made" grep -m1 "+ ① 匀肤色" nv.log
+    "$PY" - "$PHOTO" <<'EOF'
+import sys
+import numpy as np
+from PIL import Image
+photo = np.asarray(Image.open(sys.argv[1]).convert("RGB")).copy()
+photo[60:360, 60:360] = (210, 170, 110)   # a tan board in the backdrop: skin-toned to a colour range, not this face's colour
+Image.fromarray(photo).save("board.png")
+EOF
+    build --init board.png --comp board.comp --skin-finish dewy --no-vision --no-checks > board.log 2>&1; want 0 $? "without Vision, a skin-toned board in the backdrop"
+    "$PY" -c "
+import json
+import numpy as np
+from PIL import Image
+layers = json.load(open('board.comp/manifest.json'))['layers']
+even = next(l for l in layers if l['name'].startswith('① 匀肤色'))
+alpha = np.asarray(Image.open('board.comp/images/' + even['imageFile']))[..., 3]
+on_board, on_face = int(alpha[90:330, 90:330].max()), int(alpha.max())
+print(f\"  {'ok' if on_board <= 3 and on_face > 20 else 'BAD'}: ...is not taken for skin (the evening layer there: {on_board} of 255; on the face up to {on_face})\")"
+    "$PY" -c "from PIL import Image; Image.new('RGB', (600, 600), (120, 130, 140)).save('flat.png')"
+    build --init flat.png --comp flat.comp --skin-finish dewy --no-checks > flat.log 2>&1; want 0 $? "a photo without a face"
+    has "...adds nothing, and says so" grep -m1 "\[WARN\] --skin-finish: no face or skin found" flat.log
+    lacks "...no empty folder" grep -m1 "💎" flat.log
+    build --init "$PHOTO" --comp o.comp --delicious-skin --skin-finish dewy --look film --glow --no-checks > order.log 2>&1
+    want 0 $? "with smoothing, a grade and a glow"
+    order o.comp "the finish sits over the skin, under the grade and the glow" "🌟" "🎬" "💎" "🧴"
+    validate nv.comp four.comp o.comp
+    build --init "$PHOTO" --comp bad.comp --skin-finish glossy > /dev/null 2>&1; want 2 $? "a finish that is none of them is refused"
+}
+
 suite_heal() {  # planted spots of known size and place, healed by the smoothing before it smooths
     for strength in faint strong dense; do
         "$PY" "$HERE/heal_eval.py" make "$PHOTO" "$strength.jpg" "$strength.json" $strength > /dev/null
@@ -1369,7 +1557,7 @@ from PIL import Image; Image.open('$PHOTO').resize((4400, 5500), Image.LANCZOS).
 # ---- run ----
 
 SUITES=("$@")
-[ ${#SUITES[@]} = 0 ] && SUITES=(format skin-stack folders deep refresh vision glow light render benches heal validator)
+[ ${#SUITES[@]} = 0 ] && SUITES=(format skin-stack folders deep refresh vision glow light finish render benches heal validator)
 echo "compositor-retouch tests: $PY ($("$PY" --version 2>&1)), segmentation model: $MODEL, work: $WORK"
 failed=()
 for suite in "${SUITES[@]}"; do
