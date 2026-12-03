@@ -4,10 +4,11 @@ description: >-
   Only when PhotoCraft or a .pcraft file is named (for Compositor or a .comp, or no app named, use compositor-retouch).
   Builds layered portrait-retouching documents for PhotoCraft, the open-source image editor (.pcraft files), headless
   through photocraft-cli serve: the compositor-retouch modules (DR5-style skin smoothing, neutral gray and dual curves
-  for dodge & burn, 3D sculpt, eye brilliance, frequency separation, color grades airy/film/cool-fair/creamy/HK/B&W,
+  for dodge & burn, seven skin finishes (dewy 水润晶莹, velvet, satin, raw, film, flash, bronze), 3D sculpt, eye brilliance, frequency separation, color
+  grades airy/film/cool-fair/creamy/HK/B&W,
   glow, grain, observation folders) as PhotoCraft layers, masks, adjustment layers and smart filters the user keeps
   editing in PhotoCraft. Use when the user mentions PhotoCraft or a .pcraft file, or wants a retouching setup to open
-  in PhotoCraft: PhotoCraft 修图工程, PhotoCraft 人像精修 / 磨皮 / 中性灰 / 双曲线 / 高低频 / 调色 / 辉光, .pcraft 重算,
+  in PhotoCraft: PhotoCraft 修图工程, PhotoCraft 人像精修 / 磨皮 / 中性灰 / 双曲线 / 高低频 / 肤质 / 水光肌 / 调色 / 辉光, .pcraft 重算,
   渲染预览. When the user wants the AI to paint the dodge & burn itself (AI 修光影, 帮我刷中性灰, 黑眼圈, 法令纹), use
   photocraft-dodge-burn instead.
 ---
@@ -46,6 +47,9 @@ python3 "$P" --pcraft "/path/Portrait.pcraft" --preset daily
 python3 "$P" --pcraft "/path/Portrait.pcraft" --ai-light look
 python3 "$P" --pcraft "/path/Portrait.pcraft" --ai-light skin=some,circles=clear,folds=none
 
+# 肤质：水润晶莹（水光肌的整套做法）；另有绒雾、缎光、原生、胶片、冷白瓷、蜜糖六种
+python3 "$P" --pcraft "/path/Portrait.pcraft" --delicious-skin auto --skin-finish dewy
+
 # 追加模块、调色、辉光（已有文档：先让用户在 PhotoCraft 里 ⌘S）
 python3 "$P" --pcraft "/path/Portrait.pcraft" --look film --strength 0.7
 python3 "$P" --pcraft "/path/Portrait.pcraft" --glow mist:gold,rose
@@ -71,6 +75,7 @@ python3 "$P" --pcraft "/path/Portrait.pcraft" --render
 | `--dual-curves` | 「🌓 光影」组：提亮、压暗两个曲线调整层 · 明度 · 黑蒙版 | 低流量白画笔做 dodge & burn |
 | `--ai-light [档位\|look]` | 「🌓 光影」组：AI 光影，第一遍 dodge & burn（肤色不匀、黑眼圈、法令纹）画好的中性灰像素层 · 柔光；`--ai-light-on curves` 时是画好蒙版的压暗、提亮两个曲线调整层 | 开观察组检查；降不透明度；50% 灰（或在蒙版上涂黑）擦掉不要的；接着刷 |
 | `--eyes` | 「😊 五官」组：眼神光，盖印的智能对象 + USM 锐化 · 70% · 预涂虹膜 | 调不透明度；双击智能滤镜改锐化量 |
+| `--skin-finish 肤质` | 「💎 肤质 · 名字」组，七种：`dewy` 水润晶莹、`velvet` 绒雾奶绒、`satin` 缎光丝绸、`raw` 原生活人感、`film` 胶片颗粒、`flash` 冷白瓷、`bronze` 蜜糖琥珀。里面每一步一层：曲线调整层（压白、去黄、黑场、影调、补光、背景），像素层（匀肤色、血色、唇色、高光、水光唇），盖印的智能对象 + 高斯模糊（高光柔焦、柔化明暗、整体柔化），50% 灰叠加的智能对象 + 添加杂色（细绒颗粒、胶片颗粒）。在五官之上、调色之下 | 关掉组看修前；逐层调不透明度；像素层可以直接擦、接着画，曲线层擦蒙版 |
 | `--look 风格` | 「🎬 调色 · 风格」组：曲线、黑白调整层和颜色查找层（按 Compositor 算法烘焙的 3D LUT），流行滤镜里的闪光、水光、树荫带蒙版，强度记在每层的不透明度上 | 调各层不透明度；要拖滑块就自己加一层色彩平衡、色相/饱和度 |
 | `--glow [风格[:颜色[,颜色]]]` | 「🌟 辉光」组：`mist`、`halation` 各是一个滤色组，里面是正常模式的像素层 + 颜色叠加；双色是带蒙版的子组；`dream` 是盖印的智能对象 + 高斯模糊 · 滤色 | 调不透明度；黑画笔擦掉不想发光处；在里面那层的颜色叠加里换颜色（别用"将内部效果混合成组"，它会让整个文档改用 CPU 重绘） |
 | `--grain` | 胶片颗粒：50% 灰叠加的智能对象 + 添加杂色 | 调不透明度；双击智能滤镜改数量 |
@@ -86,11 +91,22 @@ python3 "$P" --pcraft "/path/Portrait.pcraft" --render
 - `--ai-light-redo` 是把原来那一遍删掉、按新档位另画一层放回「🌓 光影」组的最上面（Compositor 版是原地换像素）。用户在那一层上画过的同样会丢，先问。
 - PhotoCraft 画出来的和脚本自己算的逐像素相差不超过 1 级（`tests/run.sh light`）。
 
+## 肤质（`--skin-finish`）
+
+**怎么选、每一层做什么、脚本那两行 `[OK] 肤质 · …` 怎么读、`finish.jpg` 怎么看、怎么向用户汇报，都按上一级 compositor-retouch 的 SKILL.md「肤质」一节做**，把 `--comp` 换成 `--pcraft`。和 Compositor 版不同的只有这几点：
+
+- 已有文档先让用户在 PhotoCraft 里 ⌘S；跑完按 F12 载入（联动时自动）。
+- 「⑥ 高光柔焦」「① 柔化明暗」「⑥ 整体柔一点」在 Compositor 里是实时的高斯模糊调整层，这里是盖印的智能对象：是快照。用户之后改了它们下面的图层（包括调低这个组里别的层），它们不会跟着变：让用户删掉那一层，或保存后跑 `--refresh` 重新盖印。
+- 颗粒（`velvet` 的细绒颗粒、`film` 的胶片颗粒）强度和 Compositor 版对齐，花纹是 PhotoCraft 自己的随机杂色。
+- 文档里已有「💎 肤质」组时再跑会 `[SKIP]`；要换一种，先让用户删掉这个组。
+- 没有 Apple Vision（Windows、`--no-vision`）时只有不靠关键点的层（压白、去黄、匀肤色、黑场、影调、柔焦、颗粒），腮红、唇、高光不加，没有人物蒙版所以也没有补光和背景两层，脚本 `[WARN]`、`[NOTE]` 会说：转告用户。
+- PhotoCraft 画出来的和脚本自己算的相差不超过 4 级，平均 0.15 以内（`dewy`、`raw`、`film`、`flash`、`bronze` 逐像素比过，颗粒和整体柔化除外：`tests/run.sh finish`）。
+
 ## 须知
 
 - **盖印层是快照**：骨相、眼神光、梦幻柔焦在 Compositor 里是实时调整层，PhotoCraft 没有对应的调整层，所以是"盖印下方画面的智能对象 + 智能滤镜"。在下面手修过就 `--refresh`；之后追加的模块插在它们下面时，脚本会自动重新盖印。
-- 重复运行不会堆第二套图层：高低频、中性灰、骨相、眼神光、同一种调色、颗粒、观察组已有就跳过（`[SKIP]`），磨皮按这次的参数原地重做（换智能对象内容，蒙版保留），双曲线只补缺的那一层，AI 光影已有就跳过（要重做加 `--ai-light-redo`），只有辉光会叠加。
-- 新图层按用途放进组，顺序和 compositor-retouch 一样：🎚️ 高低频 → 🧴 皮肤 → 🌓 光影 → 😊 五官 → 🎬 调色 → 🌟 辉光 → 胶片颗粒 → 观察组。组和图层都靠名字开头的 emoji 识别，改名时保留 emoji。
+- 重复运行不会堆第二套图层：高低频、中性灰、骨相、眼神光、肤质、同一种调色、颗粒、观察组已有就跳过（`[SKIP]`），磨皮按这次的参数原地重做（换智能对象内容，蒙版保留），双曲线只补缺的那一层，AI 光影已有就跳过（要重做加 `--ai-light-redo`），只有辉光会叠加。
+- 新图层按用途放进组，顺序和 compositor-retouch 一样：🎚️ 高低频 → 🧴 皮肤 → 🌓 光影 → 😊 五官 → 💎 肤质 → 🎬 调色 → 🌟 辉光 → 胶片颗粒 → 观察组。组和图层都靠名字开头的 emoji 识别，改名时保留 emoji。
 - **检查图**：脚本在文档旁边写 `<名称>.checks/`，内容和 compositor-retouch 的一样（`overview.jpg` 等，由它计算）。**每次生成后用 Read 工具看 `overview.jpg`**，确认蒙版没盖到头发或衣服、红圈没落在五官上、预涂落在对应五官上、修后不发假，再把发现告诉用户。`--render` 的图是 PhotoCraft 自己合成的最终效果。
 - 文档较大：dr5 文档 8.5 MP 约 170 MB、24 MP 约 420 MB，新建分别约 5 秒、13 秒。24 MP 时 PhotoCraft 引擎约占 3.7 GB 内存、retouch_builder 约 4 GB；新建时两者先后运行，追加模块时同时运行。
 - compositor-retouch 的图形界面「Compositor 工具」（上一级的 `app/`）有 PhotoCraft 标签页，调用的就是这个脚本：用户想点按钮、批量处理时告诉他们。不要替用户启动它，也不要打开访达。

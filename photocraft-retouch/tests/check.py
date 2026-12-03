@@ -55,7 +55,7 @@ def skill(work, *argv, keep=None, expect=0, env=None):
     return r.stdout
 
 
-def builder_render(comp, out, hide_kinds=(), show_folders=()):
+def builder_render(comp, out, hide_kinds=(), show_folders=(), hide_names=()):
     """The builder's own render of a copy of `comp` with some layers hidden or folders shown."""
     copy = out + ".comp"
     shutil.rmtree(copy, ignore_errors=True)
@@ -63,7 +63,7 @@ def builder_render(comp, out, hide_kinds=(), show_folders=()):
     path = os.path.join(copy, "manifest.json")
     m = json.load(open(path))
     for layer in m["layers"]:
-        if (layer.get("adjustment") or {}).get("kind") in hide_kinds:
+        if (layer.get("adjustment") or {}).get("kind") in hide_kinds or (hide_names and layer["name"].startswith(tuple(hide_names))):
             layer["isVisible"] = False
         if layer.get("isGroup") and layer["name"].startswith(tuple(show_folders)):
             layer["isVisible"] = True
@@ -341,6 +341,87 @@ def suite_light(work, photo):
         pc.close()
     finally:
         pc.stop()
+
+
+def suite_finish(work, photo):
+    print("== finish: the skin finish as a folder of layers, new, added, run again, each kind")
+    target = os.path.join(work, "finish.pcraft")
+    out = skill(work, "--init", photo, "--pcraft", target, "--skin-finish", "dewy")
+    ok("[OK] 肤质 · 水润晶莹: the skin's lit side is at" in out and os.path.isfile(os.path.join(work, "finish.checks", "finish.jpg")),
+       "a new document with the dewy finish: what was found of the skin is passed on, finish.jpg sits beside it")
+    comp = os.path.join(work, "finish-ref.comp")
+    r = subprocess.run([sys.executable, BUILDER, "--init", photo, "--comp", comp, "--no-checks", "--skin-finish", "dewy"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    pc = Pc(work)
+    try:
+        pc.open(target)
+        nodes = pc.nodes()
+        folder = [layer for layer, parent in nodes if parent is None and layer["name"].startswith(RB.FINISH_PREFIX)]
+        inside = [layer for layer, parent in nodes if parent is not None and parent["name"].startswith(RB.FINISH_PREFIX)]
+        steps = [layer["name"][:1] for layer in inside]
+        ok(len(folder) == 1 and steps == list("⑥⑤②②⑤④③③①①①"), f"one 💎 folder, its layers in the builder's order ({''.join(steps)})")
+        bloom = inside[0]
+        ok({f.get("command") for f in bloom.get("smartFilters") or []} == {"filter.blur.gaussianBlur"} and bloom.get("hasMask")
+           and bloom.get("blend") == "Screen", "the soft focus is a stamped Smart Object with a Gaussian Blur, in Screen, under its mask")
+        blends = {layer["name"][:5]: layer.get("blend") for layer in inside}
+        ok(blends.get("① 压白 ") == "Luminosity" and blends.get("① 匀肤色") == "Color" and blends.get("② 微高光") == "Soft Light",
+           f"the press in Luminosity, the evening in Color, the highlights in Soft Light")
+        mine = pc.render(os.path.join(work, "pc_finish.png"))
+        theirs = builder_render(comp, os.path.join(work, "rb_finish.png"))
+        diff(mine, theirs, "the finish as PhotoCraft draws it and as the builder does", 6, 0.6)
+        bare = pc.render(os.path.join(work, "pc_finish_off.png"), hide=(RB.FINISH_PREFIX,))
+        diff(bare, rgb(photo), "with the folder off, the photo", 2, 0.3)
+        count = len(nodes)
+        pc.close()
+        out = skill(work, "--pcraft", target, "--skin-finish", "satin", "--no-checks")
+        ok("[SKIP] --skin-finish: the document has it already" in out and "(unchanged)" in out, "another finish is not stacked on it")
+        added = os.path.join(work, "finish-added.pcraft")
+        skill(work, "--init", photo, "--pcraft", added, "--delicious-skin", "auto", "--look", "film", "--no-checks")
+        out = skill(work, "--pcraft", added, "--skin-finish", "velvet", "--no-checks")
+        pc.open(added)
+        top = [layer["name"][:1] for layer, parent in pc.nodes() if parent is None]
+        inside = [layer["name"] for layer, parent in pc.nodes() if parent is not None and parent["name"].startswith(RB.FINISH_PREFIX)]
+        ok(top == ["🎬", "💎", "🧴", "原"], f"added to a document, it goes over the skin and under the grade ({' '.join(top)})")
+        ok(any(name.startswith("① 去油光") for name in inside) and not any(name.startswith("②") for name in inside),
+           "velvet: the shine taken off, no highlights")
+        nodes = {layer["name"][:6]: layer for layer, parent in pc.nodes() if parent is not None and parent["name"].startswith(RB.FINISH_PREFIX)}
+        soften, fine = nodes.get("① 柔化明暗"), nodes.get("⑥ 细绒颗粒")
+        ok(soften is not None and {f.get("command") for f in soften.get("smartFilters") or []} == {"filter.blur.gaussianBlur"}
+           and soften.get("hasMask") and soften.get("blend") == "Normal", "its softened light is a stamped, blurred Smart Object under the skin's mask")
+        ok(fine is not None and "filter.noise.addNoise" in {f.get("command") for f in fine.get("smartFilters") or []} and fine.get("hasMask"),
+           "its fine grain is a noise layer under the skin's mask")
+        pc.close()
+        for name in ("film", "flash", "bronze", "raw"):
+            target2 = os.path.join(work, f"finish-{name}.pcraft")
+            skill(work, "--init", photo, "--pcraft", target2, "--skin-finish", name, "--no-checks")
+            comp2 = os.path.join(work, f"finish-{name}-ref.comp")
+            r = subprocess.run([sys.executable, BUILDER, "--init", photo, "--comp", comp2, "--no-checks", "--skin-finish", name],
+                               capture_output=True, text=True)
+            assert r.returncode == 0, r.stdout + r.stderr
+            pc.open(target2)
+            # grain is PhotoCraft's own noise and a stamped blur its own blur: compared without them, then as a whole
+            mine = pc.render(os.path.join(work, f"pc_{name}.png"), hide=("filter.noise.addNoise", "⑥ 整体柔一点"))
+            theirs = builder_render(comp2, os.path.join(work, f"rb_{name}.png"), hide_kinds=("Grain",), hide_names=("⑥ 整体柔一点",))
+            diff(mine, theirs, f"{name}: as PhotoCraft draws it and as the builder does (without the grain and the haze)", 8, 0.6)
+            pc.close()
+        satin = os.path.join(work, "finish-satin.pcraft")
+        out = skill(work, "--init", photo, "--pcraft", satin, "--skin-finish", "satin", "--strength", "0.5", "--no-checks")
+        pc.open(satin)
+        inside = [layer for layer, parent in pc.nodes() if parent is not None and parent["name"].startswith(RB.FINISH_PREFIX)]
+        ok(any(layer["name"].startswith("② 骨相光影") for layer in inside)
+           and not any(layer["name"].startswith(("② 高光点", "⑤ 水光唇")) for layer in inside),
+           "satin: a light along the bones, no white points, no lip gloss")
+        ok(all(abs(float(layer.get("opacity", 1)) - (0.04 if layer["name"].startswith("⑥") else 0.5)) < 0.011 for layer in inside),
+           "--strength 0.5 is each layer's opacity")
+        pc.close()
+    finally:
+        pc.stop()
+    flat = os.path.join(work, "flat.png")
+    Image.new("RGB", (600, 600), (120, 130, 140)).save(flat)
+    out = skill(work, "--init", flat, "--pcraft", os.path.join(work, "finish-flat.pcraft"), "--skin-finish", "dewy", "--no-checks")
+    ok("[WARN] --skin-finish: no face or skin found" in out and RB.FINISH_PREFIX not in out.split("Stack, top to bottom:")[-1],
+       "a photo without a face: a warning, and no folder")
 
 
 def suite_refresh(work, photo):
@@ -730,7 +811,7 @@ def flat_layers(layers):
 
 
 SUITES = {"dr5": suite_dr5, "looks": suite_looks, "glow": suite_glow, "append": suite_append, "light": suite_light,
-          "refresh": suite_refresh, "errors": suite_errors, "link": suite_link}
+          "finish": suite_finish, "refresh": suite_refresh, "errors": suite_errors, "link": suite_link}
 
 if __name__ == "__main__":
     import tempfile

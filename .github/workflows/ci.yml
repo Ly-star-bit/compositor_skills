@@ -54,7 +54,7 @@ jobs:
             rm -rf "$target" && mkdir -p "$target" && ditto -x -k "$zip" "$target"
           fi
           "$target/photocraft-cli-$version-macos-universal/photocraft-cli" --version
-      - name: Tests (PhotoCraft output against retouch_builder's renders, append, the AI light pass, refresh, errors)
+      - name: Tests (PhotoCraft output against retouch_builder's renders, append, the AI light pass, skin finishes, refresh, errors)
         run: PYTHON=python photocraft-retouch/tests/run.sh
       - name: Liquify skill tests (recipes, strokes against the measured field, captions, tone, guards)
         run: PYTHON=python photocraft-liquify/tests/run.sh

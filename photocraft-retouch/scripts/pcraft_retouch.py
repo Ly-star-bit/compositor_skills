@@ -33,11 +33,11 @@ STALE_FILE = os.environ.get("PCRAFT_RETOUCH_STALE") or os.path.join(os.path.dirn
 
 # Which builder group (retouch_builder.GROUPS) each module's layers belong to.
 MODULE_GROUP = {"freq_sep": "freq_sep", "delicious_skin": "skin", "sculpt": "light", "ai_light": "light",
-                "neutral_gray": "light", "dual_curves": "light", "eyes": "features", "look": "look", "glow": "glow", "grain": "grain",
-                "inspection": "inspection"}
+                "neutral_gray": "light", "dual_curves": "light", "eyes": "features", "skin_finish": "finish",
+                "look": "look", "glow": "glow", "grain": "grain", "inspection": "inspection"}
 # What a module already made, by how the layer or folder name begins (as the builder skips them).
 MADE_BY = {"freq_sep": ("🎚️", "低频", "高频"), "sculpt": ("🗿",), "neutral_gray": ("🩶",), "eyes": ("👁️",),
-           "grain": ("🎞️",), "inspection": ("🔍",)}
+           "skin_finish": ("💎",), "grain": ("🎞️",), "inspection": ("🔍",)}
 DUAL_CURVES = ("☀️", "🌑")
 # Smart filters that make a stamped Smart Object (a snapshot of what lies below, see Converter.stamped).
 STAMPED_FILTERS = {"filter.other.highPass", "filter.sharpen.unsharpMask", "filter.blur.gaussianBlur"}
@@ -112,6 +112,9 @@ def parse_args(argv, RB):
     p.add_argument("--ai-light-redo", action="store_true",
                    help="make the document's AI light pass again; what was painted on it since is lost")
     p.add_argument("--eyes", action="store_true")
+    p.add_argument("--skin-finish", choices=sorted(RB.FINISHES),
+                   help="the skin's finish, a folder of layers: dewy (水润晶莹), velvet (绒雾奶绒), satin (缎光丝绸), raw "
+                        "(原生活人感), film (胶片颗粒), flash (冷白瓷) or bronze (蜜糖琥珀)")
     p.add_argument("--look", choices=sorted(RB.LOOKS))
     p.add_argument("--glow", action="append", nargs="?", const="mist", metavar="STYLE[:COLOR[,COLOR]]")
     p.add_argument("--grain", action="store_true")
@@ -167,6 +170,8 @@ def module_flags(args, key):
         return ["--freq-sep", "--blur-radius", radius if radius == "auto" else f"{radius:g}"]
     if key == "look":
         return ["--look", args.look]
+    if key == "skin_finish":
+        return ["--skin-finish", args.skin_finish]
     if key == "glow":
         return [part for spec in args.glow for part in ("--glow", spec)]
     if key == "ai_light":
@@ -213,11 +218,11 @@ def run_builder(photo, comp, flags, label):
     local = os.stat(os.path.dirname(comp)).st_dev == os.stat(tempfile.gettempdir()).st_dev
     result = subprocess.run(command, capture_output=True, text=True,
                             env=dict(os.environ, RETOUCH_PNG_LEVEL="0" if local else ""))
-    for line in result.stdout.splitlines():
+    for line in (result.stdout + "\n" + result.stderr).splitlines():  # its warnings go to stderr
         if line.startswith("[WARN] "):
             warn(line[7:], once=True)
-        elif line.startswith(("[OK] AI 光影", "[SKIP] --ai-light")):  # what it measured and chose: the user's to read
-            say(line)
+        elif line.startswith(("[OK] AI 光影", "[SKIP] --ai-light", "[OK] 肤质", "[NOTE] 肤质")):  # what it measured and
+            say(line)                                                                       # chose: the user's to read
     if result.returncode != 0:
         lines = (result.stdout + "\n" + result.stderr).splitlines()
         errors = [line[8:] for line in lines if line.startswith("[Error] ")] or [line for line in lines if line][-3:]
@@ -540,6 +545,8 @@ class Converter:
         self.doc.select(layer_id)
         self.add_noise(amount, blur, int(settings.get("seed", 1)) % 2 ** 32)
         self.finish(layer_id, record, scale, blend="Overlay")
+        if record.get("maskFile"):  # a grain on the skin only (a skin finish's)
+            self.doc.mask(layer_id, self.comp.file(record["maskFile"]))
         return layer_id
 
     def add_noise(self, amount, blur, seed):
