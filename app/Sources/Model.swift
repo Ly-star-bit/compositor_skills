@@ -437,6 +437,7 @@ struct RetouchJob: Identifiable, Equatable {
     var log = ""                     // everything it printed, each line after the seconds since the start
     var lastError: String? = nil     // the script's own reason, when it stopped on one
     var warnings: [String] = []
+    var brushes: [String] = []       // what to set Compositor's brush to for the layers painted by hand ([BRUSH] lines)
     var seconds: Double? = nil
     var finished: Date? = nil        // when it last ended
 

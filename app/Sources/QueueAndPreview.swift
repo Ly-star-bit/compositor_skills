@@ -247,8 +247,13 @@ struct DetailView: View {
     @ViewBuilder private func footer(_ job: RetouchJob) -> some View {
         let problem: String? = if case .failed(let reason) = job.status { reason } else { nil }
         let reload = job.target == .photocraft && job.status == .done  // PhotoCraft doesn't watch its files
-        if problem != nil || reload || !job.warnings.isEmpty || !job.log.isEmpty {
+        let brush = Arguments.BrushAdvice(job.target == .compositor && job.status == .done ? job.brushes : [])
+        if problem != nil || reload || !job.warnings.isEmpty || !job.log.isEmpty || !brush.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
+                if !brush.isEmpty {
+                    BrushAdviceView(advice: brush, scrollHeight: 210)
+                    Divider().opacity(0.5)
+                }
                 if reload && job.reloadedInPhotoCraft {
                     Label("PhotoCraft 已重新载入这个文档；它的历史记录从这里重新开始", systemImage: "link")
                         .font(.system(size: 12, weight: .medium))
@@ -282,6 +287,70 @@ struct DetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .glassCard(corner: 14, padding: 12)
         }
+    }
+}
+
+/// What to set Compositor's brush to after a retouch, from the script's [BRUSH] lines: how, in small type, then the
+/// settings for each kind of layer painted by hand (sizes worked out from the photo). Folds to one line; `scrollHeight`
+/// caps it open, scrolling past that. `fixed` keeps it that tall where something beside it would take all the room
+/// (the floating panel's list of modules, which otherwise leaves it none).
+struct BrushAdviceView: View {
+    let advice: Arguments.BrushAdvice
+    var scrollHeight: CGFloat = 220
+    var fixed = false
+    @State private var open: Bool
+
+    init(advice: Arguments.BrushAdvice, open: Bool = true, scrollHeight: CGFloat = 220, fixed: Bool = false) {
+        self.advice = advice
+        self.scrollHeight = scrollHeight
+        self.fixed = fixed
+        _open = State(initialValue: open)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation(.snappy(duration: 0.2)) { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "paintbrush.pointed.fill").font(.system(size: 11, weight: .semibold))
+                    Text("Compositor 画笔设置").font(.system(size: 12, weight: .semibold)).fixedSize()
+                    Text(advice.kinds).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(open ? "收起" : "展开：每一层用多大的画笔、多少不透明度")
+            if open && fixed {
+                ScrollView { details }.frame(height: scrollHeight)
+            } else if open {
+                ViewThatFits(in: .vertical) {
+                    details
+                    ScrollView { details }
+                }
+                .frame(maxHeight: scrollHeight)
+            }
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if let howTo = advice.howTo {  // first: no flow, the mask to click, X for white: the numbers mean nothing without it
+                Text(howTo).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(advice.items) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).font(.system(size: 11.5, weight: .semibold))
+                    if !item.settings.isEmpty {
+                        Text(item.settings).font(.system(size: 11)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

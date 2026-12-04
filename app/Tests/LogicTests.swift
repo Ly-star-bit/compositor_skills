@@ -287,6 +287,22 @@ enum LogicTests {
         expect(Arguments.parse("[WARN] no face found").text, "no face found", "warning text")
         expect(Arguments.parse("[Error] cannot read nope.jpg").kind, .error, "error line")
         expect(Arguments.parse("  Stack, top to bottom:").kind, .other, "other line")
+        // what to set Compositor's brush to: lines as retouch_builder.py's brush_advice writes them
+        let brushLines = ["🔥✋ 磨皮（黑蒙版）：White · Reveal，Size 160（鼻翼、眼周、嘴角 60），Hardness 0%，Opacity 30%，Smoothing 10。叠刷定深浅：一遍 30%",
+                          "🌑☀️ 双曲线（黑蒙版）：White · Reveal，Hardness 0%，Smoothing 0；大面塑形 Size 120、Opacity 10%",
+                          "🩶 中性灰（柔光灰层，画的是颜色）：白色提亮、黑色压暗",
+                          "👁️ [DR5] 眼神光 · 虹膜锐化（没认出眼睛，黑蒙版）：White · Reveal，Size 8",
+                          "通用：B 选画笔，在图层面板点这一层的蒙版缩略图"]
+        expect(Arguments.parse("[BRUSH] " + brushLines[0]).kind, .brush, "brush line")
+        expect(Arguments.parse("[BRUSH] " + brushLines[0]).text, brushLines[0], "brush text, the tag left off")
+        let advice = Arguments.BrushAdvice(brushLines)
+        expect(advice.items.map(\.title), ["🔥✋ 磨皮（黑蒙版）", "🌑☀️ 双曲线（黑蒙版）", "🩶 中性灰（柔光灰层，画的是颜色）",
+                                           "👁️ [DR5] 眼神光 · 虹膜锐化（没认出眼睛，黑蒙版）"], "each kind's title, up to the first ：")
+        expect(advice.items.first?.settings.hasPrefix("White · Reveal，Size 160"), true, "...and its settings after it")
+        expect(advice.howTo, "B 选画笔，在图层面板点这一层的蒙版缩略图", "how, on its own")
+        expect(advice.kinds, "磨皮 · 双曲线 · 中性灰 · 眼神光", "the kinds in a few words, for the folded line")
+        expect(Arguments.BrushAdvice([]).isEmpty, true, "no lines, nothing to show")
+        expect(Arguments.BrushAdvice(["通用：…"]).isEmpty, true, "how alone isn't advice")
         expect(Arguments.step("1/4 freq_sep")?.title, "高低频", "module title from its key")
         expect(Arguments.step("1/4 freq_sep")?.fraction, 0, "first step starts at 0")
         expect(Arguments.step("3/4 delicious_skin")?.title, "DR5 磨皮", "underscore keys map to flags")

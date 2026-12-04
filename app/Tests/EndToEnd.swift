@@ -124,6 +124,9 @@ enum EndToEnd {
         }
         expect(studio.jobs.first?.project?.lastPathComponent == "photo1 2.comp", "a taken name gets a number (\(studio.jobs.first?.project?.lastPathComponent ?? "-"))")
         expect(studio.jobs.first?.log.contains("黑蒙版 · 白画笔叠刷定深浅") == true, "手动刷出 by default: the smoothing layer starts with a black mask")
+        let advice = Arguments.BrushAdvice(studio.jobs.first?.brushes ?? [])
+        expect(advice.items.first?.title == "🔥✋ 磨皮（黑蒙版）" && advice.items.first?.settings.contains("Size ") == true
+               && advice.howTo != nil, "...and the brush to paint it in with, from the script (\(advice.kinds))")
         if let failed = studio.jobs.first(where: { $0.name == "broken" }) {
             if case .failed(let reason) = failed.status {
                 print("   broken.jpg: \(reason)")

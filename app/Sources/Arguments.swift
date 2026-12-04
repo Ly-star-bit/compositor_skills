@@ -176,13 +176,13 @@ enum Arguments {
         return args
     }
 
-    enum LineKind: Equatable { case step, ok, warning, skip, success, error, other }
+    enum LineKind: Equatable { case step, ok, warning, skip, success, error, brush, other }
 
     /// One line of the script's output: its kind and the text to show (the bracketed tag left off).
     static func parse(_ line: String) -> (kind: LineKind, text: String) {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         for (tag, kind) in [("[STEP]", LineKind.step), ("[OK]", .ok), ("[WARN]", .warning), ("[SKIP]", .skip),
-                            ("[SUCCESS]", .success), ("[Error]", .error)] where trimmed.hasPrefix(tag) {
+                            ("[SUCCESS]", .success), ("[Error]", .error), ("[BRUSH]", .brush)] where trimmed.hasPrefix(tag) {
             return (kind, String(trimmed.dropFirst(tag.count)).trimmingCharacters(in: .whitespaces))
         }
         return (.other, trimmed)
@@ -247,6 +247,40 @@ enum Arguments {
     enum PhotoCraftMessages {
         /// The document was saved in PhotoCraft while the script ran, so it wrote nothing: run once more.
         static func savedMeanwhile(_ error: String) -> Bool { error.contains("was saved (in PhotoCraft?) while this ran") }
+    }
+
+    /// The script's [BRUSH] lines, what to set Compositor's brush to for the layers painted by hand ("🔥✋ 磨皮（黑蒙版）：
+    /// White · Reveal，Size 160…"), as a title and settings each, and the last line, on how ("通用：…"), apart. The
+    /// script works the numbers out from the photo; they are shown as it wrote them.
+    struct BrushAdvice: Equatable {
+        struct Item: Equatable, Identifiable {
+            let title: String
+            let settings: String
+            var id: String { title }
+        }
+        let items: [Item]
+        let howTo: String?
+
+        init(_ lines: [String]) {
+            var items: [Item] = [], howTo: String? = nil
+            for line in lines {
+                let parts = line.split(separator: "：", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
+                if parts.first == "通用" { howTo = parts.count > 1 ? parts[1] : nil; continue }
+                items.append(parts.count > 1 ? Item(title: parts[0], settings: parts[1]) : Item(title: line, settings: ""))
+            }
+            self.items = items
+            self.howTo = howTo
+        }
+
+        var isEmpty: Bool { items.isEmpty }
+        /// The kinds in a few words, for a folded line: "磨皮 · 双曲线 · 中性灰" (the emoji and the brackets left off).
+        var kinds: String {
+            items.map { item in
+                let name = item.title.split(separator: "（").first.map(String.init) ?? item.title
+                let words = name.split(separator: " ").filter { word in word.unicodeScalars.contains { $0.properties.isIdeographic } }
+                return words.first.map(String.init) ?? name
+            }.joined(separator: " · ")
+        }
     }
 
     /// [OK] lines worth showing while they happen: the slow first-run downloads and builds. The rest stay in the log.

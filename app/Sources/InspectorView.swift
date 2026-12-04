@@ -198,7 +198,8 @@ struct InspectorView: View {
                 }
             }
             Text(smoothingOn
-                 ? (studio.settings.smoothingMask == .manual ? "手动：图层带黑蒙版，像 PS 里 DR5 手动磨皮一样，用白画笔刷哪里磨哪里；画笔不透明度 20–30% 叠刷，刷得越多越光滑，眼睛、眉毛、嘴唇刷到也不变"
+                 ? (studio.settings.smoothingMask == .manual ? "手动：图层带黑蒙版，像 PS 里 DR5 手动磨皮一样，用白画笔刷哪里磨哪里；画笔不透明度 30% 叠刷，刷得越多越光滑，眼睛、眉毛、嘴唇刷到也不变"
+                    + (studio.target == .compositor ? "。Compositor 的画笔没有流量，靠一笔一笔叠；修完会列出这张照片该用多大的画笔" : "")
                                                               : "自动：按识别出的皮肤范围盖上，蒙版可擦改")
                  : "打开「DR5 磨皮」后可选")
                 .font(.system(size: 11)).foregroundStyle(.secondary)

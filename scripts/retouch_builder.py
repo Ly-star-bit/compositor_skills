@@ -5706,6 +5706,78 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+# Compositor's brush, as its source has it (1.8.2: BrushStroke.swift, BrushControls.swift, EditorSession+Brush.swift):
+# Size 1-2000 canvas pixels, Hardness, Opacity and Smoothing 0-100, and no Flow. Opacity caps a whole stroke (going
+# over a place again in the same stroke adds nothing); the next stroke adds to what is there, so n strokes at o leave
+# 1 - (1 - o)^n. At Hardness 0 the tip fades as a Gaussian to nothing at 1.35 x Size, half strength about 2/3 of Size
+# across. Nothing of it is kept: a new window's brush is hard, at 100%, and on a mask paints black until X (or the
+# Paint picker) turns it to White · Reveal. Nothing outside can set it (the MCP's brush_stroke puts the user's back).
+BRUSH_TIP_BLACK = "黑蒙版涂白"  # in the name of every layer made with a black mask for the user to paint in
+BRUSH_SMOOTHING_OPACITY = 0.3  # the deep smoothing layer: each stroke a third of the way, the brush setting the depth
+BRUSH_MACRO, BRUSH_MICRO = (4, 0.10), (30, 0.05)  # dodge & burn: (face width / n, opacity) for shaping and for patches
+BRUSH_GRAY_SHARE = 0.6  # the gray layer's opacities as a share of the curves', for about the same step per stroke
+
+
+def brush_size(project, share):
+    """A brush Size for Compositor (canvas pixels, 1-2000): `share` of the largest face's width, rounded as a person
+    would type it."""
+    size = project.face_width() * share
+    size = round(size / 10) * 10 if size >= 100 else round(size / 5) * 5 if size >= 20 else round(size)
+    return int(min(2000, max(3, size)))
+
+
+def brush_advice(project):
+    """What to set Compositor's brush to for the layers in the project that are painted by hand (whatever this run
+    added: a re-run, a look alone or --refresh still finds them), one line for each kind and a last one on how, for
+    the user. Sizes are in canvas pixels from the largest face's width; the opacities are starting values."""
+    names = [str(r.get("name", "")) for r in project.layers if not r.get("isGroup")]
+    curves = [n for n in names if n.startswith(("🌑 双曲线", "☀️ 双曲线"))]
+    lines = []
+    if any(is_manual(n) for n in names):
+        o = BRUSH_SMOOTHING_OPACITY
+        depth = "，".join(f"{word}遍 {100 * (1 - (1 - o) ** k):.0f}%" for k, word in ((1, "一"), (2, "两"), (3, "三")))
+        lines.append(f"{MANUAL_PREFIX} 磨皮（黑蒙版）：White · Reveal，Size {brush_size(project, 1 / 3)}"
+                     f"（鼻翼、眼周、嘴角 {brush_size(project, 1 / 8)}），Hardness 0%，Opacity {100 * o:.0f}%，Smoothing 10。"
+                     f"叠刷定深浅：{depth}，刷满白最光滑")
+    macro, micro = (brush_size(project, 1 / n) for n in (BRUSH_MACRO[0], BRUSH_MICRO[0]))
+    if curves:
+        step = (DODGE_CURVE[1][1] - DODGE_CURVE[1][0]) / 255  # what the whole curve does to middle gray
+        lines.append(f"🌑☀️ 双曲线（{'黑蒙版' if any(BRUSH_TIP_BLACK in n for n in curves) else '蒙版'}）：White · Reveal，"
+                     f"Hardness 0%，Smoothing 0；大面塑形 Size {macro}、Opacity {100 * BRUSH_MACRO[1]:.0f}%"
+                     f"（一遍约 {255 * step * BRUSH_MACRO[1]:.1f} 级），细修斑块 Size {micro}、Opacity "
+                     f"{100 * BRUSH_MICRO[1]:.0f}%（一遍约 {255 * step * BRUSH_MICRO[1]:.1f} 级）。提亮刷 ☀️ 的蒙版，压暗刷 🌑 的")
+    if any(n.startswith("🩶") for n in names):
+        lift = lambda o: 255 * float(soft_light(np.float64(0.5), np.float64(0.5 + 0.5 * o)) - 0.5)
+        big, small = (round(BRUSH_GRAY_SHARE * o, 2) for o in (BRUSH_MACRO[1], BRUSH_MICRO[1]))
+        lines.append(f"🩶 中性灰（柔光灰层，画的是颜色）：白色提亮、黑色压暗（D 复位成黑色，X 换成白色），Hardness 0%，"
+                     f"Smoothing 0；大面 Size {macro}、Opacity {100 * big:.0f}%（一遍约 {lift(big):.1f} 级），细修 Size "
+                     f"{micro}、Opacity {100 * small:.0f}%（一遍约 {lift(small):.1f} 级）")
+    for name in names:
+        if BRUSH_TIP_BLACK not in name or name in curves:
+            continue
+        label = name.split(" (")[0]
+        if name.startswith("🗿"):
+            lines.append(f"{label}（没认出五官，黑蒙版）：White · Reveal，Size {brush_size(project, 1 / 6)}，Hardness 0%，"
+                         "Opacity 50%，Smoothing 10；刷鼻梁、颧骨、眉骨、下巴")
+        elif name.startswith("👁️"):
+            lines.append(f"{label}（没认出眼睛，黑蒙版）：White · Reveal，Size {brush_size(project, 1 / 11)}（约虹膜大小），"
+                         "Hardness 50%，Opacity 100%，Smoothing 0；只点在虹膜上")
+        else:
+            lines.append(f"{label}（黑蒙版）：White · Reveal，Size {brush_size(project, 1 / 5)}，Hardness 0%，Opacity 30%，"
+                         "Smoothing 10")
+    if lines:
+        how = ["Compositor 没有流量：Opacity 是一笔的上限，同一笔来回刷不变深，松开再刷才叠加"]
+        if len(lines) > (1 if any(n.startswith("🩶") for n in names) else 0):  # a mask to paint, not only the gray
+            how.append("先在图层面板点这一层的蒙版缩略图，画笔栏右边出现 Mask 才是在画蒙版"
+                       + ("（磨皮层不点蒙版会画到像素上）" if any(is_manual(n) for n in names) else "")
+                       + "；画笔栏的 Paint 显示 Black · Hide 时按 X 换成 White · Reveal（X 是来回切换，已经是白就别按）；"
+                       "每次精修后 Compositor 重新载入工程，蒙版要再点一次，Paint 的黑白不变")
+        how.append("B 画笔，[ ] 改大小，Shift-[ ] 改硬度（25% 一档），数字键改不透明度（3 = 30%，1 = 10%，先 0 再 5 = 5%）")
+        how.append("画笔设置只留在当前标签页，新开工程或重开 Compositor 是硬边、100%，要重新设")
+        lines.append("通用：" + "；".join(how))
+    return lines
+
+
 def run(args):
     started = time.time()
     path = os.path.abspath(os.path.expanduser(args.comp)).rstrip(os.sep)
@@ -5749,7 +5821,8 @@ def run(args):
                 say(f"[STEP] {number}/{len(steps)} {key}")
             build(project, args)
         only_look = wanted == {"ai_light"} and args.ai_light == "look" and not args.init
-        if (args.init or wanted) and not only_look:  # a render alone, and a look, only read the project
+        committed = bool(args.init or wanted) and not only_look  # a render alone, and a look, only read the project
+        if committed:
             project.commit()
     except BaseException:
         project.discard()
@@ -5775,6 +5848,9 @@ def run(args):
             say("[STEP] checks")
         for check in write_checks(project, path):
             say(f"[OK] Check image: {check}")
+    if committed:
+        for line in brush_advice(project):
+            say(f"[BRUSH] {line}")
     say(f"[SUCCESS] {path}: {len(project.layers)} layers, {time.time() - started:.1f}s")
     say("Stack, top to bottom:")
     for record, depth in render_order(project.layers, top_first=True):

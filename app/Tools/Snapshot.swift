@@ -12,6 +12,13 @@ import SwiftUI
 
 @main
 enum Snapshot {
+    /// What retouch_builder.py printed for a project with the smoothing brushed on, dual curves and neutral gray.
+    static let brushes = [
+        "🔥✋ 磨皮（黑蒙版）：White · Reveal，Size 160（鼻翼、眼周、嘴角 60），Hardness 0%，Opacity 30%，Smoothing 10。叠刷定深浅：一遍 30%，两遍 51%，三遍 66%，刷满白最光滑",
+        "🌑☀️ 双曲线（黑蒙版）：White · Reveal，Hardness 0%，Smoothing 0；大面塑形 Size 120、Opacity 10%（一遍约 3.2 级），细修斑块 Size 16、Opacity 5%（一遍约 1.6 级）。提亮刷 ☀️ 的蒙版，压暗刷 🌑 的",
+        "🩶 中性灰（柔光灰层，画的是颜色）：白色提亮、黑色压暗（D 复位成黑色，X 换成白色），Hardness 0%，Smoothing 0；大面 Size 120、Opacity 6%（一遍约 3.2 级），细修 Size 16、Opacity 3%（一遍约 1.6 级）",
+        "通用：Compositor 没有流量：Opacity 是一笔的上限，同一笔来回刷不变深，松开再刷才叠加；先在图层面板点这一层的蒙版缩略图，画笔栏右边出现 Mask 才是在画蒙版（磨皮层不点蒙版会画到像素上）；画笔栏的 Paint 显示 Black · Hide 时按 X 换成 White · Reveal（X 是来回切换，已经是白就别按）；每次精修后 Compositor 重新载入工程，蒙版要再点一次，Paint 的黑白不变；B 画笔，[ ] 改大小，Shift-[ ] 改硬度（25% 一档），数字键改不透明度（3 = 30%，1 = 10%，先 0 再 5 = 5%）；画笔设置只留在当前标签页，新开工程或重开 Compositor 是硬边、100%，要重新设"]
+
     @MainActor static func main() {
         NSApplication.shared.setActivationPolicy(.prohibited)  // no Dock icon, no menu bar, never frontmost
         let args = CommandLine.arguments
@@ -101,6 +108,7 @@ enum Snapshot {
             running.jobs = [job]; running.current = job.id
             let done = link(.project(project))
             job.status = .done; job.finished = Date(); job.seconds = 8.3; job.fraction = nil
+            job.brushes = Self.brushes
             done.jobs = [job]
             let balls = HStack(spacing: 18) {
                 BallView(studio: link(.notRunning)); BallView(studio: found); BallView(studio: running); BallView(studio: done)
@@ -120,8 +128,17 @@ enum Snapshot {
             shoot(FloatingPicker(studio: running).background(Color(white: 0.15)), size: picker, dark: true,
                   to: out.appendingPathComponent("9c-picker-running-dark.png"))
             shoot(FloatingPicker(studio: done).background(Color(white: 0.85)), size: picker, to: out.appendingPathComponent("9d-picker-done.png"))
+            shoot(FloatingPicker(studio: done, brushOpen: true).background(Color(white: 0.85)), size: picker,
+                  to: out.appendingPathComponent("9d2-picker-brush-open.png"))
             shoot(FloatingPicker(studio: link(.noAccess)).background(Color(white: 0.85)), size: picker,
                   to: out.appendingPathComponent("9e-picker-no-access.png"))
+            // the brush settings unfolded, as the panel shows them after a click (it opens folded)
+            let advice = BrushAdviceView(advice: Arguments.BrushAdvice(Self.brushes), open: true, scrollHeight: 230, fixed: true)
+                .padding(14).frame(width: picker.width).glassCard(corner: 14, padding: 0)
+            shoot(advice.padding(10).background(Color(white: 0.85)), size: NSSize(width: picker.width + 20, height: 330),
+                  to: out.appendingPathComponent("9g-brush-open.png"))
+            shoot(advice.padding(10).background(Color(white: 0.15)), size: NSSize(width: picker.width + 20, height: 330), dark: true,
+                  to: out.appendingPathComponent("9h-brush-open-dark.png"))
         }
         shoot(Columns(studio: link(.noAccess)), size: size, to: out.appendingPathComponent("3e-compositor-no-access.png"))
         shoot(Columns(studio: link(.untitled)), size: size, to: out.appendingPathComponent("3f-compositor-untitled.png"))
@@ -140,6 +157,7 @@ enum Snapshot {
             job.checks = Studio.checkImages(in: Arguments.checksFolder(of: project))
             job.seconds = [41.6, 38.2][index]
             job.step = "完成"
+            job.brushes = index == 0 ? Self.brushes : []
             job.warnings = index == 1 ? ["Apple Vision's person segmentation leaves out the face it found, so it isn't used: the skin mask isn't bounded by it"] : []
             job.log = "[STEP] 1/7 freq_sep\n[OK] Faces found: 1 (Apple Vision)\n[STEP] 2/7 delicious_skin\n…\n[SUCCESS] \(project.path): 17 layers, 41.6s\n"
             jobs.append(job)

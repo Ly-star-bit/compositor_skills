@@ -500,6 +500,7 @@ enum PhotoCraftApp {
         job.log = ""
         job.lastError = nil
         job.warnings = []
+        job.brushes = []
         job.step = "准备中"
         job.fraction = 0
         jobs[index] = job
@@ -567,6 +568,7 @@ enum PhotoCraftApp {
                 case .ok:
                     if let notice = Arguments.notice(text) { job.step = notice }
                 case .warning: job.warnings.append(text)
+                case .brush: job.brushes.append(text)
                 case .error: job.lastError = text
                 default: break
                 }

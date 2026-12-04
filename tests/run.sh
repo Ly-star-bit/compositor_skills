@@ -1,8 +1,8 @@
 #!/bin/bash
 # Regression tests for compositor-retouch, all headless: nothing opens a window (no Compositor, no Finder).
 #
-#   tests/run.sh [suite ...]      suites: format skin-stack folders deep refresh vision glow light render benches heal
-#                                         validator  (default: all; "timing" on request)
+#   tests/run.sh [suite ...]      suites: format skin-stack folders deep refresh vision glow light finish render benches
+#                                         heal brush validator  (default: all; "timing" on request)
 #   PYTHON=/path/to/python3       the interpreter with the skill's dependencies (default: python3)
 #   PYTHON5=/path/to/python3      optional: one with OpenCV 5, to check the fallbacks there
 #   KEEP=1                        keep the work folder (projects, logs, check images) instead of deleting it
@@ -1474,6 +1474,56 @@ EOF
     validate faint.comp strong.comp dense.comp
 }
 
+suite_brush() {  # [BRUSH]: what to set Compositor's brush to, for the layers in the project painted by hand
+    build --init "$PHOTO" --comp b.comp --delicious-skin --dual-curves --neutral-gray --no-checks > b.log 2>&1
+    want 0 $? "a project with layers to paint by hand"
+    has "...a line for the smoothing brushed on" grep -m1 "^\[BRUSH\] 🔥✋ 磨皮（黑蒙版）：White · Reveal，Size [0-9]" b.log
+    has "...one for the dual curves, both in one" grep -m1 "^\[BRUSH\] 🌑☀️ 双曲线（黑蒙版）：White · Reveal" b.log
+    has "...one for the neutral gray, in colors" grep -m1 "^\[BRUSH\] 🩶 中性灰.*白色提亮、黑色压暗" b.log
+    has "...and how, last" sh -c "grep '^\[BRUSH\]' b.log | tail -1 | grep '^\[BRUSH\] 通用：Compositor 没有流量'"
+    [ "$(grep -c '^\[BRUSH\]' b.log)" = 4 ] && echo "  ok: ...four lines in all" || echo "  BAD: $(grep -c '^\[BRUSH\]' b.log) brush lines"
+    has "...before the summary" sh -c "grep -A1 '^\[BRUSH\] 通用' b.log | grep '^\[SUCCESS\]'"
+    "$PY" -c "from PIL import Image; im = Image.open('$PHOTO'); im.resize((im.width // 2, im.height // 2)).save('half.jpg', quality=95)"
+    build --init half.jpg --comp bh.comp --dual-curves --no-checks > bh.log 2>&1
+    "$PY" - <<'EOF'
+import re
+size = lambda log, what: int(re.search(what + r" Size (\d+)", open(log).read()).group(1))
+for what in ("大面塑形", "细修斑块"):
+    full, half = size("b.log", what), size("bh.log", what)
+    print(f"  ok: the {what} brush follows the face ({full} px, {half} px at half size)" if 0.4 <= half / full <= 0.62
+          else f"  BAD: {what} sizes {full}, {half}")
+EOF
+    # what the project holds, not only what this run added; and only runs that write the project
+    build --comp b.comp --grain --no-checks > bg.log 2>&1
+    has "a run adding something else still gives them" grep -m1 "^\[BRUSH\] 🔥✋ 磨皮" bg.log
+    build --comp b.comp --check > bc.log 2>&1
+    lacks "--check gives none" grep "^\[BRUSH\]" bc.log
+    build --comp b.comp --render b.jpg > br.log 2>&1
+    lacks "a render alone gives none" grep "^\[BRUSH\]" br.log
+    build --init "$SMALL" --comp bn.comp --look airy --delicious-skin auto --no-checks > bn.log 2>&1
+    lacks "nothing to paint by hand (smoothing on the skin mask, a grade): none" grep "^\[BRUSH\]" bn.log
+    build --init "$SMALL" --comp bg2.comp --neutral-gray --no-checks > bgray.log 2>&1
+    has "only the gray: its line and how" grep -m1 "^\[BRUSH\] 通用：Compositor 没有流量" bgray.log
+    lacks "...without the mask's steps (it has none)" grep "^\[BRUSH\].*蒙版缩略图" bgray.log
+    has "with a mask to paint, the mask's steps first thing after the flow" grep -m1 "^\[BRUSH\] 通用：Compositor 没有流量[^；]*；先在图层面板点这一层的蒙版缩略图.*White · Reveal" b.log
+    build --init "$SMALL" --comp bv.comp --sculpt --eyes --no-vision --no-checks > bv.log 2>&1
+    has "black masks where no features were found: the sculpt's" grep -m1 "^\[BRUSH\] 🗿.*（没认出五官，黑蒙版）" bv.log
+    has "...and the eyes'" grep -m1 "^\[BRUSH\] 👁️.*（没认出眼睛，黑蒙版）" bv.log
+    "$PY" - "$S" <<'EOF'
+# Sizes as Compositor takes them (1-2000 canvas pixels), rounded as typed; the curves' step is the curve's own.
+import os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1])); import retouch_builder as rb
+class Face:
+    def __init__(self, width): self.width = width
+    def face_width(self): return self.width
+sizes = {w: rb.brush_size(Face(w), 1 / 3) for w in (6, 90, 480, 3000, 9000)}
+fine = sizes == {6: 3, 90: 30, 480: 160, 3000: 1000, 9000: 2000}
+print(f"  ok: sizes clamped to 3-2000 and rounded ({sizes})" if fine else f"  BAD: sizes {sizes}")
+step = 255 * rb.BRUSH_MACRO[1] * (rb.DODGE_CURVE[1][1] - rb.DODGE_CURVE[1][0]) / 255
+print("  ok: the dual curves' step is 32 levels x opacity" if abs(step - 3.2) < 1e-9 else f"  BAD: step {step}")
+EOF
+}
+
 suite_validator() {  # the validator itself still rejects what Compositor rejects
     build --init "$SMALL" --comp v.comp --glow --no-checks > /dev/null 2>&1
     "$VALIDATE" v.comp > /dev/null; want 0 $? "a good project passes"
@@ -1559,7 +1609,7 @@ from PIL import Image; Image.open('$PHOTO').resize((4400, 5500), Image.LANCZOS).
 # ---- run ----
 
 SUITES=("$@")
-[ ${#SUITES[@]} = 0 ] && SUITES=(format skin-stack folders deep refresh vision glow light finish render benches heal validator)
+[ ${#SUITES[@]} = 0 ] && SUITES=(format skin-stack folders deep refresh vision glow light finish render benches heal brush validator)
 echo "compositor-retouch tests: $PY ($("$PY" --version 2>&1)), segmentation model: $MODEL, work: $WORK"
 failed=()
 for suite in "${SUITES[@]}"; do

@@ -98,6 +98,7 @@ struct BallView: View {
 struct FloatingPicker: View {
     @Bindable var studio: Studio
     var height = FloatingMode.pickerSize.height  // more, for a picture of all that scrolls
+    var brushOpen = false                        // the brush settings shown open from the start (for a picture)
     private var link: CompositorLink { studio.compositor }
 
     var body: some View {
@@ -327,6 +328,8 @@ struct FloatingPicker: View {
                                                          : "完成 · %.1f 秒，Compositor 会自动载入新图层", job.seconds ?? 0),
                               systemImage: "checkmark.circle.fill")
                             .font(.system(size: 11)).foregroundStyle(Theme.success)
+                        let brush = Arguments.BrushAdvice(job.brushes)
+                        if !brush.isEmpty { BrushAdviceView(advice: brush, open: brushOpen, scrollHeight: 210, fixed: true) }
                     }
                     RetouchButton(studio: studio, project: project, prominent: true, adjustable: false)
                 }
