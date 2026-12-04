@@ -27,8 +27,8 @@ tests/run.sh timing                  # 另跑：24MP 照片走 dr5 预设加中�
 | `render` | 用 Compositor 自己的代码（`AdjustReference.*`，从它的源码抄来，附 MIT 许可声明）逐像素核对脚本移植的调整层算法；Tonal Contrast、Sharpen 连同 Compositor 在 Core Image 里做的模糊一起跑（命令行里的 CIContext，没有窗口），离边缘 3 个半径以外要求最大差 3 级、超 1 级的像素不到 0.5%（实测 2 级、0.06%；Core Image 的模糊精度有限，边缘带和噪声上差得多些，另行报告）；`--render` 不改工程；13 种调色和滤镜都能生成；流行滤镜默认 65%、不重复添加，闪光只提亮人物、压暗背景，水光只在皮肤受光处，叶影避开眼睛、按工程固定，红光没有别的颜色，没有人的照片有各自的处理；剪贴到隐藏图层的图层不画（1.6.15 起的规则） |
 | `benches` | 量化测试（`bench.py`）。内容：AI 光影（`light`）在六张人像上各量到多少、全量时斑驳、眼下的暗、法令纹各降了多少，细纹理和脸的大明暗有没有被动，中性灰和双曲线两种换算各差多少；皮肤蒙版的覆盖率；磨皮（`smoothing`）淡掉多少画上的痘印、真实的法令纹和眼袋留下多少、五官旁边的皮肤被改了多少，并要求默认的 `form` 引擎在这几项上胜过旧的 `guided`。低于调参时记下的门槛就标 BAD |
 | `heal` | 在已知位置人工点斑（`heal_eval.py`），看磨皮先行的祛痘找回了多少、有没有误修；`dense` 是痘痘肌：整张脸 40 个斑，大多"稍暗又稍红"，只搜内脸的旧方法找到 12 个；还检查 `--delicious-skin` 的图层名标出祛痘数和痘痘肌 |
-| `validator` | 校验程序本身还能识别 Compositor 会拒绝的写法，包括 `filterLayerSettings` 少一个共用字段、Tonal Contrast 强度超范围（`--check` 也要拒绝）；Compositor 1.6 的格式 21：带减少杂色层的工程能通过、能追加图层、不报格式太新，格式 20 里出现减少杂色层、强度超范围都要拒绝；格式 22、23：带内描边的形状、视频图层能通过、追加图层后原样保留，格式太低、描边用在线条上、描边宽度是 0 或缺颜色、视频缺时长、播放位置超出时长、同时是视频和 GIF 都要拒绝 |
+| `validator` | 校验程序本身还能识别 Compositor 会拒绝的写法，包括 `filterLayerSettings` 少一个共用字段、Tonal Contrast 强度超范围（`--check` 也要拒绝）；Compositor 1.6 的格式 21：带减少杂色层的工程能通过、能追加图层、不报格式太新，格式 20 里出现减少杂色层、强度超范围都要拒绝；格式 22、23：带内描边的形状、视频图层能通过、追加图层后原样保留，格式太低、描边用在线条上、描边宽度是 0 或缺颜色、视频缺时长、播放位置超出时长、同时是视频和 GIF 都要拒绝；拒绝时像 Compositor 1.8.2 那样说出是哪个字段（`filterLayerSettings.tonal` 等） |
 
 每套最后都用 `CompValidator` 检查生成的工程，它按 Compositor 自己的加载规则校验。任何一行出现 BAD、FAIL 或 Python 报错，这一套就算失败，最后汇总。
 
-`CompValidator.swift` 抄写了 Compositor（MIT 许可，Wonder Assembly LLC）的工程格式类型和校验规则（到格式版本 23：版本 13 以前按 commit `e8c9e29`，滤镜调整层按 `6d49a239`，格式 21 按 v1.6.2 的 `0bc0a8a`，格式 22、23 按 v1.8.1 的 `12df222`），许可声明在文件开头。
+`CompValidator.swift` 抄写了 Compositor（MIT 许可，Wonder Assembly LLC）的工程格式类型和校验规则（到格式版本 23：版本 13 以前按 commit `e8c9e29`，滤镜调整层按 `6d49a239`，格式 21 按 v1.6.2 的 `0bc0a8a`，格式 22、23 按 v1.8.1 的 `12df222`，v1.8.2 的 `1a0e060` 规则相同，`invalidField` 也照它写），许可声明在文件开头。

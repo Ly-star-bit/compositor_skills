@@ -1485,6 +1485,7 @@ suite_validator() {  # the validator itself still rejects what Compositor reject
     "$VALIDATE" vl.comp > /dev/null; want 0 $? "a project with live Tonal Contrast and Sharpen layers passes"
     cp -R vl.comp vr.comp && "$PY" -c "import json;p='vr.comp/manifest.json';m=json.load(open(p));l=next(x for x in m['layers'] if (x.get('adjustment') or {}).get('kind')=='Tonal Contrast');l['adjustment']['filterLayerSettings']['tonal']['amount']=150;json.dump(m,open(p,'w'))"
     "$VALIDATE" vr.comp > /dev/null; want 1 $? "a Tonal Contrast amount over 100 fails"
+    has "...naming the field, as Compositor 1.8.2's invalidField does" grep -m1 "Tonal Contrast.*: filterLayerSettings.tonal$" <("$VALIDATE" vr.comp)
     build --comp vr.comp --check > /dev/null 2>&1; want 1 $? "...and --check refuses it too"
     cp -R vl.comp vs.comp && "$PY" -c "import json;p='vs.comp/manifest.json';m=json.load(open(p));l=next(x for x in m['layers'] if (x.get('adjustment') or {}).get('kind')=='Sharpen');l['adjustment']['filterLayerSettings'].pop('bloomAmount');json.dump(m,open(p,'w'))"
     "$VALIDATE" vs.comp > /dev/null; want 1 $? "a shared filter field left out fails"
@@ -1503,6 +1504,7 @@ print('  ok: ...still format 21 with its Reduce Noise layer' if m['version'] == 
     build --comp vo.comp --check > /dev/null 2>&1; want 1 $? "...and --check refuses it too"
     cp -R vl.comp vb.comp && reduce_noise vb.comp 21 150
     "$VALIDATE" vb.comp > /dev/null; want 1 $? "a Reduce Noise strength over 100 fails"
+    has "...naming the field" grep -m1 ": filterLayerSettings.reduceNoise$" <("$VALIDATE" vb.comp)
     build --comp vb.comp --check > /dev/null 2>&1; want 1 $? "...and --check refuses it too"
     # Compositor 1.8 saves format 23: strokes inside shapes (22) and layers linked to a movie (23) are kept as they are
     local shape='"shape": {"kind": "Rectangle", "red": 1, "green": 1, "blue": 1, "cornerRadius": 0'

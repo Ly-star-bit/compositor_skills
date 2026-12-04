@@ -8,6 +8,8 @@
 // and format 21 (Reduce Noise layers) from ProjectStore.swift and LayerAdjustment.swift at v1.6.2 (0bc0a8a, 2026-11-03),
 // and formats 22 (strokes inside shapes) and 23 (movie layers) from ProjectStore.swift, ShapeTool.swift and
 // MovieFramePicker.swift at v1.8.1 (12df222, 2026-11-28); the other files' rules are the same there as at v1.6.2.
+// v1.8.2 (1a0e060, 2026-12-02) changes no rule: its LayerAdjustment.swift turns isValid into invalidField, the first
+// field out of range (condition for condition the same), which is mirrored so a failure here names it too.
 // Types this skill never writes (text, GIF) are stubbed, and errors carry a reason so a failure says which rule
 // tripped. Effects out of range fail here, though Compositor loads them (and then doesn't draw them).
 //
@@ -355,13 +357,18 @@ struct FilterLayerSettings: Codable, Equatable {
     var lens: Block?
     var sharpen: Sharpen?
     var reduceNoise: ReduceNoise?
-    var isValid: Bool {
-        (0...250).contains(progressiveFrom) && (0...250).contains(progressiveTo) && (0...100).contains(bloomAmount)
+    /// The first block out of range, named as v1.8.2 names it, or nil.
+    var invalidField: String? {
+        if !((0...250).contains(progressiveFrom) && (0...250).contains(progressiveTo) && (0...100).contains(bloomAmount)
             && (1...150).contains(bloomRadius) && (0...200).contains(rgbSplitDistance) && (0...400).contains(rgbSplitBlur)
             && (-180...180).contains(rgbSplitAngle) && (1...100_000).contains(rgbSplitReach)
-            && [progressiveStart, progressiveEnd, rgbSplitCenter].compactMap { $0 }.allSatisfy { $0.x.isFinite && $0.y.isFinite }
-            && (tonal?.isValid ?? true) && (sharpen?.isValid ?? true) && (reduceNoise?.isValid ?? true)
+            && [progressiveStart, progressiveEnd, rgbSplitCenter].compactMap({ $0 }).allSatisfy({ $0.x.isFinite && $0.y.isFinite })) { return "filter" }
+        if let tonal, !tonal.isValid { return "tonal" }
+        if let sharpen, !sharpen.isValid { return "sharpen" }
+        if let reduceNoise, !reduceNoise.isValid { return "reduceNoise" }
+        return nil
     }
+    var isValid: Bool { invalidField == nil }
 }
 
 struct LayerAdjustment: Codable, Equatable {
@@ -398,21 +405,30 @@ struct LayerAdjustment: Codable, Equatable {
     var resolvedMotionAngle: Double { motionAngle ?? 0 }
     var resolvedMotionDistance: Double { motionDistance ?? 10 }
     var resolvedNoiseAmount: Double { noiseAmount ?? 10 }
-    var isValid: Bool {
-        hue.isFinite && saturation.isFinite && lightness.isFinite && abs(hue) <= 360 && abs(saturation) <= 100 && abs(lightness) <= 100
-        && resolvedHSV.adjustments.values.allSatisfy {
+    /// First out-of-range or malformed field name, or nil when all settings are valid (v1.8.2).
+    var invalidField: String? {
+        if !(hue.isFinite && abs(hue) <= 360) { return "hue" }
+        if !(saturation.isFinite && abs(saturation) <= 100) { return "saturation" }
+        if !(lightness.isFinite && abs(lightness) <= 100) { return "lightness" }
+        if !resolvedHSV.adjustments.values.allSatisfy({
             $0.hue.isFinite && abs($0.hue) <= 360 && $0.saturation.isFinite && abs($0.saturation) <= 100
                 && $0.lightness.isFinite && abs($0.lightness) <= 100
-        }
-        && resolvedHSV.bands.values.allSatisfy { $0.handles.allSatisfy { $0.isFinite } }
-        && levels.ranges.count == 4 && levels.ranges.allSatisfy { $0 == $0.normalized } && curves.isValid
-        && exposure.isValid && gradientMap.isValid && grain.isValid && blackWhite.isValid && colorBalance.isValid
-        && gaussianRadius.isFinite && (0.1...250).contains(gaussianRadius)
-        && resolvedMotionAngle.isFinite && (-90...90).contains(resolvedMotionAngle)
-        && resolvedMotionDistance.isFinite && (1...2000).contains(resolvedMotionDistance)
-        && resolvedNoiseAmount.isFinite && (0.1...400).contains(resolvedNoiseAmount)
-        && (filterLayerSettings?.isValid ?? true)
+        }) || !resolvedHSV.bands.values.allSatisfy({ $0.handles.allSatisfy(\.isFinite) }) { return "hsvSettings" }
+        if !(levels.ranges.count == 4 && levels.ranges.allSatisfy { $0 == $0.normalized }) { return "levels" }
+        if !curves.isValid { return "curves" }
+        if !exposure.isValid { return "exposureSettings" }
+        if !gradientMap.isValid { return "gradientMapSettings" }
+        if !grain.isValid { return "grainSettings" }
+        if !blackWhite.isValid { return "blackWhiteSettings" }
+        if !colorBalance.isValid { return "colorBalanceSettings" }
+        if !(gaussianRadius.isFinite && (0.1...250).contains(gaussianRadius)) { return "blurRadius" }
+        if !(resolvedMotionAngle.isFinite && (-90...90).contains(resolvedMotionAngle)) { return "motionAngle" }
+        if !(resolvedMotionDistance.isFinite && (1...2000).contains(resolvedMotionDistance)) { return "motionDistance" }
+        if !(resolvedNoiseAmount.isFinite && (0.1...400).contains(resolvedNoiseAmount)) { return "noiseAmount" }
+        if let field = filterLayerSettings?.invalidField { return "filterLayerSettings.\(field)" }
+        return nil
     }
+    var isValid: Bool { invalidField == nil }
 }
 
 // MARK: - HueSaturation.swift
@@ -652,7 +668,9 @@ func validate(_ manifest: ProjectManifest) throws {
                   layer.imageFile != nil, layer.isGroup != true, layer.adjustment == nil else { throw ProjectError.invalid("text on \(layer.name)") }
         }
         if let adjustment = layer.adjustment {
-            guard manifest.version >= 7, layer.isGroup != true, layer.imageFile == nil, adjustment.isValid else { throw ProjectError.invalid("adjustment on \(layer.name)") }
+            guard manifest.version >= 7, layer.isGroup != true, layer.imageFile == nil, adjustment.isValid else {
+                throw ProjectError.invalid("adjustment on \(layer.name)" + (adjustment.invalidField.map { ": \($0)" } ?? ""))
+            }
             if adjustment.kind == .gaussianBlur || adjustment.kind == .motionBlur || adjustment.kind == .addNoise {
                 guard manifest.version >= 9 else { throw ProjectError.invalid("adjustment kind needs v9") }
             }

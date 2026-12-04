@@ -97,7 +97,7 @@ except ImportError as error:
 
 FORMAT = "com.compositor.project"
 FORMAT_VERSION = 11
-# The newest format this skill knows (Compositor 1.7.2 to 1.8.1, November 2026): 16-bit PNG layers from version 12,
+# The newest format this skill knows (Compositor 1.7.2 to 1.8.2, November-December 2026): 16-bit PNG layers from version 12,
 # OpenEXR (HDR) layers from 13, shape and GIF layers 14-17, the Filter menu's adjustment kinds 16-19 and 21 (Reduce
 # Noise), a Prism setting in 20, an inside stroke on rectangles and ellipses in 22, layers linked to a movie in 23.
 # Layers this skill adds are the kinds every version since 9 takes; a project keeps its own version number.

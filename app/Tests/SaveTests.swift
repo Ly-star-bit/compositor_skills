@@ -15,7 +15,8 @@ enum SaveTests {
         }
     }
 
-    /// Answers like compositor-mcp 1.8.1. case.json beside it says how; every call is noted in calls.txt.
+    /// Answers like compositor-mcp 1.8.1 and 1.8.2 (whose get_project fills in an adjustment layer's own settings).
+    /// case.json beside it says how; every call is noted in calls.txt.
     static let standIn = #"""
     #!/usr/bin/python3 -I
     import json, os, sys, time
@@ -48,7 +49,9 @@ enum SaveTests {
                     {"id": "T1", "title": case.get("title", "Anna"), "active": case.get("active", True), "modified": case["modified"], "has_document": True}]})
             elif tool == "get_project":
                 answer = result({"id": "T1", "title": "Anna", "modified": case["modified"], "canvas": None,
-                                 "layers": [{"id": i, "name": i, "opacity": 1} for i in case["layers"]]})
+                                 "layers": [{"id": i, "name": i, "opacity": 1, "adjustment": None if n else {"kind": "Tonal Contrast",
+                                             "filterLayerSettings": {"tonal": {"amount": 40, "radius": 30}}}}
+                                            for n, i in enumerate(case["layers"])]})
             elif tool == "preview":
                 answer = {"content": [{"type": "image", "mimeType": "image/png", "data": "A" * 3_000_000}]}
             elif tool == "save_project":

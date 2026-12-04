@@ -7,7 +7,8 @@ import AppKit
 ///
 /// The server is started for one question at a time, over stdin and stdout, and hands it to the running Compositor as
 /// a file to open in the background. That would start a Compositor that isn't running, and brings back a closed or
-/// minimized window, so the caller makes sure neither is the case. Read from the source of Compositor 1.8.1.
+/// minimized window, so the caller makes sure neither is the case. Read from the source of Compositor 1.8.1; 1.8.2
+/// answers what is asked here the same way (its get_project tells more about adjustment layers, which isn't read).
 @MainActor final class CompositorMCP {
     enum Answer: Equatable {
         case outcome(CompositorLink.SaveOutcome)
