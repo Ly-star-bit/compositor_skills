@@ -220,6 +220,9 @@ enum EndToEnd {
                    "a photo on the PhotoCraft tab becomes a .pcraft document (\(made.status))")
             expect(made.render != nil && made.checks.count >= 3, "…with its render and check images (\(made.checks.count))")
             expect(made.log.contains("[STEP] 1/2 builder") && made.log.contains("[STEP] 2/2 photocraft"), "…step by step")
+            let craftAdvice = Arguments.BrushAdvice(made.brushes)
+            expect(craftAdvice.items.first?.settings.contains("Soft Round") == true && craftAdvice.howTo?.hasPrefix("PhotoCraft") == true,
+                   "…with PhotoCraft's own brush settings: Soft Round and Flow (\(craftAdvice.kinds))")
 
             let more = Studio(environment: environment)
             more.add([document])

@@ -1513,14 +1513,22 @@ EOF
 # Sizes as Compositor takes them (1-2000 canvas pixels), rounded as typed; the curves' step is the curve's own.
 import os, sys
 sys.path.insert(0, os.path.dirname(sys.argv[1])); import retouch_builder as rb
-class Face:
-    def __init__(self, width): self.width = width
-    def face_width(self): return self.width
-sizes = {w: rb.brush_size(Face(w), 1 / 3) for w in (6, 90, 480, 3000, 9000)}
+sizes = {w: rb.brush_size(w, 1 / 3) for w in (6, 90, 480, 3000, 9000)}
 fine = sizes == {6: 3, 90: 30, 480: 160, 3000: 1000, 9000: 2000}
 print(f"  ok: sizes clamped to 3-2000 and rounded ({sizes})" if fine else f"  BAD: sizes {sizes}")
 step = 255 * rb.BRUSH_MACRO[1] * (rb.DODGE_CURVE[1][1] - rb.DODGE_CURVE[1][0]) / 255
 print("  ok: the dual curves' step is 32 levels x opacity" if abs(step - 3.2) < 1e-9 else f"  BAD: step {step}")
+# PhotoCraft's: the same kinds, with Flow on Soft Round; nothing to paint by hand asks for no face at all
+names = ["🔥✋ 磨皮 (黑蒙版 · 白画笔叠刷定深浅)", "🌑 双曲线 · 压暗 (黑蒙版涂白)", "☀️ 双曲线 · 提亮 (黑蒙版涂白)", "🩶 中性灰 D&B"]
+pc = rb.brush_advice(names, lambda: 480, "photocraft")
+fine = (len(pc) == 4 and all("Soft Round" in line for line in pc[:3]) and "流量 15%" in pc[0] and "流量 5%" in pc[1]
+        and "流量 2%" in pc[1] and "流量 3%" in pc[2] and pc[3].startswith("通用：PhotoCraft") and "按 D" in pc[3]
+        and "大小 160" in pc[0] and all("Mask" not in line and "Black · Hide" not in line for line in pc))
+print("  ok: PhotoCraft's lines: Soft Round and 流量 (its Chinese names), D for white on a mask" if fine else f"  BAD: {pc}")
+same = rb.brush_advice(names, lambda: 480) == rb.brush_advice(names, lambda: 480, "compositor")
+print("  ok: Compositor's by default" if same else "  BAD: the default editor")
+print("  ok: no layer to paint by hand: no lines, no face asked for" if rb.brush_advice(["原图", "🎬 调色"], lambda: 1 / 0) == []
+      else "  BAD: lines for nothing")
 EOF
 }
 

@@ -19,6 +19,13 @@ enum Snapshot {
         "🩶 中性灰（柔光灰层，画的是颜色）：白色提亮、黑色压暗（D 复位成黑色，X 换成白色），Hardness 0%，Smoothing 0；大面 Size 120、Opacity 6%（一遍约 3.2 级），细修 Size 16、Opacity 3%（一遍约 1.6 级）",
         "通用：Compositor 没有流量：Opacity 是一笔的上限，同一笔来回刷不变深，松开再刷才叠加；先在图层面板点这一层的蒙版缩略图，画笔栏右边出现 Mask 才是在画蒙版（磨皮层不点蒙版会画到像素上）；画笔栏的 Paint 显示 Black · Hide 时按 X 换成 White · Reveal（X 是来回切换，已经是白就别按）；每次精修后 Compositor 重新载入工程，蒙版要再点一次，Paint 的黑白不变；B 画笔，[ ] 改大小，Shift-[ ] 改硬度（25% 一档），数字键改不透明度（3 = 30%，1 = 10%，先 0 再 5 = 5%）；画笔设置只留在当前标签页，新开工程或重开 Compositor 是硬边、100%，要重新设"]
 
+    /// ...and what pcraft_retouch.py printed for the same layers in a PhotoCraft document.
+    static let photoCraftBrushes = [
+        "🔥✋ 磨皮（黑蒙版）：白色，画笔预设 Soft Round，大小 160（鼻翼、眼周、嘴角 60），不透明度 100%，流量 15%：一遍约 31%，同一笔来回刷、松开再刷都会加深，刷满白最光滑",
+        "🌑☀️ 双曲线（黑蒙版）：白色，画笔预设 Soft Round，不透明度 100%；大面塑形：大小 120、流量 5%（一遍约 11%，约 3.6 级），细修斑块：大小 16、流量 2%（一遍约 4.7%，约 1.5 级）。提亮刷 ☀️ 的蒙版，压暗刷 🌑 的",
+        "🩶 中性灰（柔光灰层，画的是颜色）：白色提亮、黑色压暗（D 复位成黑色，X 换成白色），画笔预设 Soft Round，不透明度 100%；大面：大小 120、流量 3%（一遍约 3.5 级），细修：大小 16、流量 1%（一遍约 1.3 级）",
+        "通用：PhotoCraft 和 PS 一样有流量：流量是每一下落多少，同一笔来回刷会一层层加深；不透明度乘在整笔上，一笔最多到它；先在画笔预设里选常规（General）组的 Soft Round（硬度 0%、间距 25%：上面的流量是按它量的；默认画笔的间距是 10%，同样的流量一遍深一倍多）；在图层面板点这一层的蒙版缩略图选中蒙版，再按 D：选中蒙版时 D 就是白色前景；数字键改不透明度（0 = 100%），⇧ 加数字改流量（先 0 再 5 = 5%），[ ] 改大小，⇧[ ⇧] 改硬度；英文界面里这几项叫 Size、Hardness、Opacity、Flow、Spacing；PhotoCraft 会记住上次用的画笔，重开也在"]
+
     @MainActor static func main() {
         NSApplication.shared.setActivationPolicy(.prohibited)  // no Dock icon, no menu bar, never frontmost
         let args = CommandLine.arguments
@@ -139,6 +146,11 @@ enum Snapshot {
                   to: out.appendingPathComponent("9g-brush-open.png"))
             shoot(advice.padding(10).background(Color(white: 0.15)), size: NSSize(width: picker.width + 20, height: 330), dark: true,
                   to: out.appendingPathComponent("9h-brush-open-dark.png"))
+            let photoCraft = BrushAdviceView(advice: Arguments.BrushAdvice(Self.photoCraftBrushes), editor: "PhotoCraft", open: true,
+                                             scrollHeight: 300, fixed: true)
+                .padding(14).frame(width: 520).glassCard(corner: 14, padding: 0)
+            shoot(photoCraft.padding(10).background(Color(white: 0.85)), size: NSSize(width: 540, height: 400),
+                  to: out.appendingPathComponent("10c-photocraft-brush.png"))
         }
         shoot(Columns(studio: link(.noAccess)), size: size, to: out.appendingPathComponent("3e-compositor-no-access.png"))
         shoot(Columns(studio: link(.untitled)), size: size, to: out.appendingPathComponent("3f-compositor-untitled.png"))

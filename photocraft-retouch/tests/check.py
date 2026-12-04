@@ -265,7 +265,13 @@ def suite_append(work, photo):
            and sum(n.startswith("🧴") for n in names) == 1,
            f"…and adds only the smoothing in its folder ({count} → {len(names)} layers)")
         ok(any(n.startswith(RB.MANUAL_PREFIX) for n in names), "…brushed on by hand, the default")
+        brush = [line for line in out.splitlines() if line.startswith("[BRUSH] ")]
+        ok(any(line.startswith("[BRUSH] 🔥✋ 磨皮（黑蒙版）：白色，画笔预设 Soft Round") and "流量 15%" in line for line in brush)
+           and any(line.startswith("[BRUSH] 🩶 中性灰") and "流量 3%" in line for line in brush)
+           and brush[-1].startswith("[BRUSH] 通用：PhotoCraft") and "按 D" in brush[-1],
+           f"…and says how to set PhotoCraft's brush for what the document holds: Soft Round, with Flow ({len(brush)} lines)")
         pc.close()
+        ok("[BRUSH]" not in skill(work, "--pcraft", target), "a listing of the document gives no brush lines")
         out = skill(work, "--pcraft", target, "--freq-sep", "--blur-radius", "8", "--no-checks")
         ok("[SKIP] --freq-sep" in out and "isn't made again" in out,
            "another radius on the document's pair: skipped, saying PhotoCraft's pair isn't made again")

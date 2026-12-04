@@ -247,11 +247,11 @@ struct DetailView: View {
     @ViewBuilder private func footer(_ job: RetouchJob) -> some View {
         let problem: String? = if case .failed(let reason) = job.status { reason } else { nil }
         let reload = job.target == .photocraft && job.status == .done  // PhotoCraft doesn't watch its files
-        let brush = Arguments.BrushAdvice(job.target == .compositor && job.status == .done ? job.brushes : [])
+        let brush = Arguments.BrushAdvice(job.status == .done ? job.brushes : [])
         if problem != nil || reload || !job.warnings.isEmpty || !job.log.isEmpty || !brush.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 if !brush.isEmpty {
-                    BrushAdviceView(advice: brush, scrollHeight: 210)
+                    BrushAdviceView(advice: brush, editor: job.target.title, scrollHeight: 210)
                     Divider().opacity(0.5)
                 }
                 if reload && job.reloadedInPhotoCraft {
@@ -296,12 +296,15 @@ struct DetailView: View {
 /// (the floating panel's list of modules, which otherwise leaves it none).
 struct BrushAdviceView: View {
     let advice: Arguments.BrushAdvice
+    var editor = "Compositor"  // whose brush: the script writes Compositor's or PhotoCraft's settings
     var scrollHeight: CGFloat = 220
     var fixed = false
     @State private var open: Bool
 
-    init(advice: Arguments.BrushAdvice, open: Bool = true, scrollHeight: CGFloat = 220, fixed: Bool = false) {
+    init(advice: Arguments.BrushAdvice, editor: String = "Compositor", open: Bool = true, scrollHeight: CGFloat = 220,
+         fixed: Bool = false) {
         self.advice = advice
+        self.editor = editor
         self.scrollHeight = scrollHeight
         self.fixed = fixed
         _open = State(initialValue: open)
@@ -312,7 +315,7 @@ struct BrushAdviceView: View {
             Button { withAnimation(.snappy(duration: 0.2)) { open.toggle() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "paintbrush.pointed.fill").font(.system(size: 11, weight: .semibold))
-                    Text("Compositor 画笔设置").font(.system(size: 12, weight: .semibold)).fixedSize()
+                    Text("\(editor) 画笔设置").font(.system(size: 12, weight: .semibold)).fixedSize()
                     Text(advice.kinds).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)

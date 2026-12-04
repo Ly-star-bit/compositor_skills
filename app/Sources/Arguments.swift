@@ -249,9 +249,9 @@ enum Arguments {
         static func savedMeanwhile(_ error: String) -> Bool { error.contains("was saved (in PhotoCraft?) while this ran") }
     }
 
-    /// The script's [BRUSH] lines, what to set Compositor's brush to for the layers painted by hand ("🔥✋ 磨皮（黑蒙版）：
-    /// White · Reveal，Size 160…"), as a title and settings each, and the last line, on how ("通用：…"), apart. The
-    /// script works the numbers out from the photo; they are shown as it wrote them.
+    /// The script's [BRUSH] lines, what to set the editor's brush to for the layers painted by hand ("🔥✋ 磨皮（黑蒙版）：
+    /// White · Reveal，Size 160…"; PhotoCraft's script writes its own, with Flow), as a title and settings each, and
+    /// the last line, on how ("通用：…"), apart. The scripts work the numbers out from the photo; they are shown as written.
     struct BrushAdvice: Equatable {
         struct Item: Equatable, Identifiable {
             let title: String

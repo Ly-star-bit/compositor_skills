@@ -623,6 +623,7 @@ class Run:
 
     def builder(self, photo, key, flags):
         self.count += 1
+        self.photo = photo  # the brush sizes measure the face on it (see face_width)
         comp = os.path.join(self.staging, f"{self.count:02d}-{key}.comp")
         result = run_builder(photo, comp, common_flags(self.args) + flags, key)  # the last of a repeated flag wins
         self.collect_checks(comp)
@@ -868,6 +869,18 @@ class Run:
             if len(self.redone) == restamped:
                 say("[NOTE] 骨相、眼神光、梦幻柔焦的盖印没有重做（新图层都在它们上面）；在 PhotoCraft 里改过它们下面的图层的话，"
                     "跑一次 --refresh")
+
+
+def face_width(run):
+    """The largest face's width in the document, for the brush sizes: on the photo the builder read last this run,
+    else on the document as it is drawn now; a quarter of the shorter side without a face (as the builder does)."""
+    path = getattr(run, "photo", None)
+    if not path or not os.path.isfile(path):
+        path = os.path.join(run.staging, "brush-faces.png")
+        run.doc.export(path)
+    rgb = np.asarray(run.RB.load_photo(path)[0].convert("RGB"))
+    faces = run.RB.detect_faces(rgb, not run.args.no_vision)
+    return max(face[2] for face in faces) if faces else min(rgb.shape[:2]) / 4.0
 
 
 def describe(node):
@@ -1154,6 +1167,15 @@ def main(argv):
         checks = getattr(run, "checks", {})
         for name in sorted(checks, key=lambda n: (n != "overview.jpg", n)):
             say(f"[OK] Check image: {checks[name]}")
+        if args.init or args.modules or args.refresh:  # what to set PhotoCraft's brush to, for what the document holds
+            names = [node.name for node in Doc.flat(top) if not node.is_group]
+            try:  # the document is written by now: advice that fails mustn't make the run look failed
+                advice = RB.brush_advice(names, lambda: face_width(run), editor="photocraft")
+            except Exception as error:  # noqa: BLE001
+                advice = []
+                warn(f"no brush settings this time ({type(error).__name__}: {error})")
+            for line in advice:
+                say(f"[BRUSH] {line}")
         count = len(Doc.flat(top))
         say(f"[SUCCESS] {dest}: {count} layers, {time.time() - started:.1f}s" + ("" if run.changed else " (unchanged)"))
         say("Stack, top to bottom:")

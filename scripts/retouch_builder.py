@@ -5712,70 +5712,122 @@ def parse_args(argv):
 # 1 - (1 - o)^n. At Hardness 0 the tip fades as a Gaussian to nothing at 1.35 x Size, half strength about 2/3 of Size
 # across. Nothing of it is kept: a new window's brush is hard, at 100%, and on a mask paints black until X (or the
 # Paint picker) turns it to White · Reveal. Nothing outside can set it (the MCP's brush_stroke puts the user's back).
+#
+# PhotoCraft's (0.23.1 source, crates/paint: brush.rs, render.rs, presets.rs) is Photoshop's: Flow is what each dab
+# lays down, building up within a stroke (c <- c + flow x tip x (1 - c)); Opacity scales the whole stroke. How fast
+# Flow builds depends on the dabs' spacing: the default brush has 10%, the Soft Round preset 25%. PHOTOCRAFT_PASS is
+# what one straight pass of Soft Round (size 200) leaves on its middle line, by Flow in percent, measured with
+# photocraft-cli 0.19.0 (Opacity 100%; 6 passes at Flow 5% leave 51%, at Opacity 30% a third of that). PhotoCraft
+# keeps the last brush across launches; with a mask targeted, D makes the foreground white; ⇧ digits set Flow.
 BRUSH_TIP_BLACK = "黑蒙版涂白"  # in the name of every layer made with a black mask for the user to paint in
 BRUSH_SMOOTHING_OPACITY = 0.3  # the deep smoothing layer: each stroke a third of the way, the brush setting the depth
 BRUSH_MACRO, BRUSH_MICRO = (4, 0.10), (30, 0.05)  # dodge & burn: (face width / n, opacity) for shaping and for patches
 BRUSH_GRAY_SHARE = 0.6  # the gray layer's opacities as a share of the curves', for about the same step per stroke
+PHOTOCRAFT_PASS = {1: 0.024, 2: 0.047, 3: 0.067, 5: 0.114, 10: 0.216, 15: 0.310, 20: 0.396}
+# Flows (percent) for PhotoCraft with about Compositor's step a pass: smoothing; curves shaping, patches; gray, likewise
+PHOTOCRAFT_FLOWS = {"smoothing": 15, "macro": 5, "micro": 2, "gray_macro": 3, "gray_micro": 1}
 
 
-def brush_size(project, share):
-    """A brush Size for Compositor (canvas pixels, 1-2000): `share` of the largest face's width, rounded as a person
-    would type it."""
-    size = project.face_width() * share
+def brush_size(face_width, share):
+    """A brush size (canvas pixels, 3-2000): `share` of the largest face's width, rounded as a person would type it."""
+    size = face_width * share
     size = round(size / 10) * 10 if size >= 100 else round(size / 5) * 5 if size >= 20 else round(size)
     return int(min(2000, max(3, size)))
 
 
-def brush_advice(project):
-    """What to set Compositor's brush to for the layers in the project that are painted by hand (whatever this run
-    added: a re-run, a look alone or --refresh still finds them), one line for each kind and a last one on how, for
-    the user. Sizes are in canvas pixels from the largest face's width; the opacities are starting values."""
-    names = [str(r.get("name", "")) for r in project.layers if not r.get("isGroup")]
+def brush_advice(names, face_width, editor="compositor"):
+    """What to set the editor's brush to for the layers painted by hand among `names` (the document's layers, not
+    folders), one line for each kind and a last one on how, for the user. `face_width` gives the largest face's width
+    (called only when a line needs a size); sizes are in canvas pixels from it, the opacities and flows are starting
+    values. `editor`: "compositor" (no Flow: Opacity per stroke) or "photocraft" (Soft Round, Flow)."""
     curves = [n for n in names if n.startswith(("🌑 双曲线", "☀️ 双曲线"))]
+    manual, gray = any(is_manual(n) for n in names), any(n.startswith("🩶") for n in names)
+    rest = [n for n in names if BRUSH_TIP_BLACK in n and n not in curves]
+    if not (manual or curves or gray or rest):
+        return []
+    width = face_width()
+    size = lambda share: brush_size(width, share)
+    pc = editor == "photocraft"
+    step = (DODGE_CURVE[1][1] - DODGE_CURVE[1][0]) / 255  # what the whole curve does to middle gray
+    lift = lambda o: 255 * float(soft_light(np.float64(0.5), np.float64(0.5 + 0.5 * o)) - 0.5)  # white on the gray
+    flow = lambda key: (PHOTOCRAFT_FLOWS[key], PHOTOCRAFT_PASS[PHOTOCRAFT_FLOWS[key]])
+    white = "白色，画笔预设 Soft Round" if pc else "White · Reveal"  # PhotoCraft in Chinese: its controls' names there
+    soft = "" if pc else "Hardness 0%，"
     lines = []
-    if any(is_manual(n) for n in names):
-        o = BRUSH_SMOOTHING_OPACITY
-        depth = "，".join(f"{word}遍 {100 * (1 - (1 - o) ** k):.0f}%" for k, word in ((1, "一"), (2, "两"), (3, "三")))
-        lines.append(f"{MANUAL_PREFIX} 磨皮（黑蒙版）：White · Reveal，Size {brush_size(project, 1 / 3)}"
-                     f"（鼻翼、眼周、嘴角 {brush_size(project, 1 / 8)}），Hardness 0%，Opacity {100 * o:.0f}%，Smoothing 10。"
-                     f"叠刷定深浅：{depth}，刷满白最光滑")
-    macro, micro = (brush_size(project, 1 / n) for n in (BRUSH_MACRO[0], BRUSH_MICRO[0]))
+    if manual:
+        if pc:
+            f, one = flow("smoothing")
+            how = f"不透明度 100%，流量 {f}%：一遍约 {100 * one:.0f}%，同一笔来回刷、松开再刷都会加深，刷满白最光滑"
+        else:
+            o = BRUSH_SMOOTHING_OPACITY
+            depth = "，".join(f"{word}遍 {100 * (1 - (1 - o) ** k):.0f}%" for k, word in ((1, "一"), (2, "两"), (3, "三")))
+            how = f"Hardness 0%，Opacity {100 * o:.0f}%，Smoothing 10。叠刷定深浅：{depth}，刷满白最光滑"
+        big = "大小" if pc else "Size"
+        lines.append(f"{MANUAL_PREFIX} 磨皮（黑蒙版）：{white}，{big} {size(1 / 3)}（鼻翼、眼周、嘴角 {size(1 / 8)}），{how}")
+    macro, micro = size(1 / BRUSH_MACRO[0]), size(1 / BRUSH_MICRO[0])
     if curves:
-        step = (DODGE_CURVE[1][1] - DODGE_CURVE[1][0]) / 255  # what the whole curve does to middle gray
-        lines.append(f"🌑☀️ 双曲线（{'黑蒙版' if any(BRUSH_TIP_BLACK in n for n in curves) else '蒙版'}）：White · Reveal，"
-                     f"Hardness 0%，Smoothing 0；大面塑形 Size {macro}、Opacity {100 * BRUSH_MACRO[1]:.0f}%"
-                     f"（一遍约 {255 * step * BRUSH_MACRO[1]:.1f} 级），细修斑块 Size {micro}、Opacity "
-                     f"{100 * BRUSH_MICRO[1]:.0f}%（一遍约 {255 * step * BRUSH_MICRO[1]:.1f} 级）。提亮刷 ☀️ 的蒙版，压暗刷 🌑 的")
-    if any(n.startswith("🩶") for n in names):
-        lift = lambda o: 255 * float(soft_light(np.float64(0.5), np.float64(0.5 + 0.5 * o)) - 0.5)
-        big, small = (round(BRUSH_GRAY_SHARE * o, 2) for o in (BRUSH_MACRO[1], BRUSH_MICRO[1]))
-        lines.append(f"🩶 中性灰（柔光灰层，画的是颜色）：白色提亮、黑色压暗（D 复位成黑色，X 换成白色），Hardness 0%，"
-                     f"Smoothing 0；大面 Size {macro}、Opacity {100 * big:.0f}%（一遍约 {lift(big):.1f} 级），细修 Size "
-                     f"{micro}、Opacity {100 * small:.0f}%（一遍约 {lift(small):.1f} 级）")
-    for name in names:
-        if BRUSH_TIP_BLACK not in name or name in curves:
-            continue
+        kind = "黑蒙版" if any(BRUSH_TIP_BLACK in n for n in curves) else "蒙版"
+        if pc:
+            (fa, a), (fb, b) = flow("macro"), flow("micro")
+            sizes = (f"不透明度 100%；大面塑形：大小 {macro}、流量 {fa}%（一遍约 {100 * a:.0f}%，约 {255 * step * a:.1f} 级），"
+                     f"细修斑块：大小 {micro}、流量 {fb}%（一遍约 {100 * b:.1f}%，约 {255 * step * b:.1f} 级）")
+        else:
+            a, b = BRUSH_MACRO[1], BRUSH_MICRO[1]
+            sizes = (f"Hardness 0%，Smoothing 0；大面塑形 Size {macro}、Opacity {100 * a:.0f}%（一遍约 {255 * step * a:.1f} "
+                     f"级），细修斑块 Size {micro}、Opacity {100 * b:.0f}%（一遍约 {255 * step * b:.1f} 级）")
+        lines.append(f"🌑☀️ 双曲线（{kind}）：{white}，{sizes}。提亮刷 ☀️ 的蒙版，压暗刷 🌑 的")
+    if gray:
+        if pc:
+            (fa, a), (fb, b) = flow("gray_macro"), flow("gray_micro")
+            sizes = (f"画笔预设 Soft Round，不透明度 100%；大面：大小 {macro}、流量 {fa}%（一遍约 {lift(a):.1f} 级），细修："
+                     f"大小 {micro}、流量 {fb}%（一遍约 {lift(b):.1f} 级）")
+        else:
+            a, b = (round(BRUSH_GRAY_SHARE * o, 2) for o in (BRUSH_MACRO[1], BRUSH_MICRO[1]))
+            sizes = (f"Hardness 0%，Smoothing 0；大面 Size {macro}、Opacity {100 * a:.0f}%（一遍约 {lift(a):.1f} 级），细修 "
+                     f"Size {micro}、Opacity {100 * b:.0f}%（一遍约 {lift(b):.1f} 级）")
+        lines.append(f"🩶 中性灰（柔光灰层，画的是颜色）：白色提亮、黑色压暗（D 复位成黑色，X 换成白色），{sizes}")
+    full = "不透明度 100%，流量 100%" if pc else "Opacity 100%"
+    for name in rest:
         label = name.split(" (")[0]
         if name.startswith("🗿"):
-            lines.append(f"{label}（没认出五官，黑蒙版）：White · Reveal，Size {brush_size(project, 1 / 6)}，Hardness 0%，"
-                         "Opacity 50%，Smoothing 10；刷鼻梁、颧骨、眉骨、下巴")
+            lines.append(f"{label}（没认出五官，黑蒙版）：{white}，"
+                         + (f"大小 {size(1 / 6)}，不透明度 50%，流量 100%" if pc
+                            else f"Size {size(1 / 6)}，Hardness 0%，Opacity 50%，Smoothing 10") + "；刷鼻梁、颧骨、眉骨、下巴")
         elif name.startswith("👁️"):
-            lines.append(f"{label}（没认出眼睛，黑蒙版）：White · Reveal，Size {brush_size(project, 1 / 11)}（约虹膜大小），"
-                         "Hardness 50%，Opacity 100%，Smoothing 0；只点在虹膜上")
+            lines.append(f"{label}（没认出眼睛，黑蒙版）："
+                         + (f"白色，大小 {size(1 / 11)}（约虹膜大小），硬度 50%，{full}" if pc
+                            else f"White · Reveal，Size {size(1 / 11)}（约虹膜大小），Hardness 50%，{full}，Smoothing 0")
+                         + "；只点在虹膜上")
         else:
-            lines.append(f"{label}（黑蒙版）：White · Reveal，Size {brush_size(project, 1 / 5)}，Hardness 0%，Opacity 30%，"
-                         "Smoothing 10")
-    if lines:
+            lines.append(f"{label}（黑蒙版）：{white}，"
+                         + (f"大小 {size(1 / 5)}，不透明度 100%，流量 {PHOTOCRAFT_FLOWS['smoothing']}%" if pc
+                            else f"Size {size(1 / 5)}，Hardness 0%，Opacity 30%，Smoothing 10"))
+    masks = bool(manual or curves or rest)
+    if pc:
+        how = ["PhotoCraft 和 PS 一样有流量：流量是每一下落多少，同一笔来回刷会一层层加深；不透明度乘在整笔上，一笔最多到它",
+               "先在画笔预设里选常规（General）组的 Soft Round（硬度 0%、间距 25%：上面的流量是按它量的；默认画笔的间距是 10%，"
+               "同样的流量一遍深一倍多）"]
+        if masks:
+            how.append("在图层面板点这一层的蒙版缩略图选中蒙版，再按 D：选中蒙版时 D 就是白色前景")
+        how.append("数字键改不透明度（0 = 100%），⇧ 加数字改流量（先 0 再 5 = 5%），[ ] 改大小，⇧[ ⇧] 改硬度")
+        how.append("英文界面里这几项叫 Size、Hardness、Opacity、Flow、Spacing；PhotoCraft 会记住上次用的画笔，重开也在")
+    else:
         how = ["Compositor 没有流量：Opacity 是一笔的上限，同一笔来回刷不变深，松开再刷才叠加"]
-        if len(lines) > (1 if any(n.startswith("🩶") for n in names) else 0):  # a mask to paint, not only the gray
+        if masks:  # a mask to paint, not only the gray
             how.append("先在图层面板点这一层的蒙版缩略图，画笔栏右边出现 Mask 才是在画蒙版"
-                       + ("（磨皮层不点蒙版会画到像素上）" if any(is_manual(n) for n in names) else "")
+                       + ("（磨皮层不点蒙版会画到像素上）" if manual else "")
                        + "；画笔栏的 Paint 显示 Black · Hide 时按 X 换成 White · Reveal（X 是来回切换，已经是白就别按）；"
                        "每次精修后 Compositor 重新载入工程，蒙版要再点一次，Paint 的黑白不变")
         how.append("B 画笔，[ ] 改大小，Shift-[ ] 改硬度（25% 一档），数字键改不透明度（3 = 30%，1 = 10%，先 0 再 5 = 5%）")
         how.append("画笔设置只留在当前标签页，新开工程或重开 Compositor 是硬边、100%，要重新设")
-        lines.append("通用：" + "；".join(how))
+    lines.append("通用：" + "；".join(how))
     return lines
+
+
+def project_brush_advice(project):
+    """brush_advice for a Compositor project: what it holds, whatever this run added (a re-run, a look alone or
+    --refresh still finds them)."""
+    return brush_advice([str(r.get("name", "")) for r in project.layers if not r.get("isGroup")], project.face_width)
 
 
 def run(args):
@@ -5849,7 +5901,7 @@ def run(args):
         for check in write_checks(project, path):
             say(f"[OK] Check image: {check}")
     if committed:
-        for line in brush_advice(project):
+        for line in project_brush_advice(project):
             say(f"[BRUSH] {line}")
     say(f"[SUCCESS] {path}: {len(project.layers)} layers, {time.time() - started:.1f}s")
     say("Stack, top to bottom:")

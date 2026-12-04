@@ -25,7 +25,7 @@ description: >-
 - 不覆盖已有文档：对已存在的 `.pcraft` 用 `--init` 会报错。只有用户明确同意替换时才加 `--force`，它会丢掉原有图层。
 - 依赖：和 compositor-retouch 一样，`python3 -m pip install "opencv-python-headless<5" pillow numpy`，可选 `ai-edge-litert`；人脸关键点用 Apple Vision（Xcode Command Line Tools 的 `swiftc`）。这个文件夹要放在 compositor-retouch 里面（或用环境变量 `RETOUCH_BUILDER` 指向 `retouch_builder.py`）。
 - PhotoCraft 命令行工具：按 `PHOTOCRAFT_CLI` 环境变量、`PATH` 里的 `photocraft-cli`、缓存的顺序找；都没有时，第一次运行从 PhotoCraft 的 GitHub 发布页下载 0.19.0 的 macOS 版（约 107 MB）到 `~/Library/Caches/photocraft-retouch/`，按 SHA-256 和 Apple 公证校验后使用。别的版本也能跑，但会警告：命令参数在版本之间还在变。
-- 读脚本输出再汇报：退出码 0、出现 `[SUCCESS]` 和图层栈才算成功。退出码非 0 时把 `[Error]` 的原因告诉用户，此时文档保持原样；只有 `[Error]` 里说 `was written with the new layers` 时（写入之后才停下，例如出图那一步被中断）文档已经写入了新图层。把 `[WARN]` 和 `[NOTE]` 也转告用户。
+- 读脚本输出再汇报：退出码 0、出现 `[SUCCESS]` 和图层栈才算成功。退出码非 0 时把 `[Error]` 的原因告诉用户，此时文档保持原样；只有 `[Error]` 里说 `was written with the new layers` 时（写入之后才停下，例如出图那一步被中断）文档已经写入了新图层。把 `[WARN]` 和 `[NOTE]` 也转告用户。文档里有要手刷的层（手动磨皮、双曲线、中性灰、没认出五官时的黑蒙版）时，脚本最后打印 `[BRUSH]` 行：每种层在 PhotoCraft 里该怎么设画笔（画笔预设 Soft Round、大小是按这张脸算好的像素、不透明度和流量，用 PhotoCraft 中文界面里的名字），最后一行是通用操作；**原样转告用户**。PhotoCraft 有流量，同一笔来回刷会加深；细节见 `../references/modules.md`「画笔」。
 
 ## 用法
 
@@ -68,11 +68,11 @@ python3 "$P" --pcraft "/path/Portrait.pcraft" --render
 | 参数 | PhotoCraft 里是什么 | 用户接下来做什么 |
 |---|---|---|
 | `--freq-sep` | 「🎚️ 高低频」组：低频、高频（线性光）两个像素层，紧贴原图 | 低频匀色、高频用仿制图章修瑕疵；修完 ⌘S，再 `--refresh` |
-| `--delicious-skin` | 「🧴 皮肤」组：DR5 磨皮，智能对象 · 100% · 黑蒙版，深层（刷满白时粗糙和色块抹匀，毛孔按 `--texture` 留回，默认全留；深浅由画笔定，眼睛、眉毛、嘴唇刷到也不变），算到全身皮肤（默认，和 PS 手动磨皮一样；`auto` 是轻一档、88%、按皮肤蒙版）；没写 `auto`/`manual` 时，文档里已有哪种就重做哪种 | 白画笔刷出要磨的地方，不透明度 20–30% 叠刷 |
+| `--delicious-skin` | 「🧴 皮肤」组：DR5 磨皮，智能对象 · 100% · 黑蒙版，深层（刷满白时粗糙和色块抹匀，毛孔按 `--texture` 留回，默认全留；深浅由画笔定，眼睛、眉毛、嘴唇刷到也不变），算到全身皮肤（默认，和 PS 手动磨皮一样；`auto` 是轻一档、88%、按皮肤蒙版）；没写 `auto`/`manual` 时，文档里已有哪种就重做哪种 | 白画笔（Soft Round，流量 15%）刷出要磨的地方，来回刷、多刷几笔越来越光滑（`[BRUSH]` 行给出大小） |
 | `--delicious-skin auto` | 同上，蒙版按识别出的皮肤自动盖上 | 调不透明度；在蒙版上擦改 |
 | `--sculpt` | 「🌓 光影」组：3D 骨相，盖印的智能对象 + 高反差保留智能滤镜 · 柔光 · 预涂鼻梁、颧骨、眉骨、下巴 | 白画笔加强、黑画笔收回；双击智能滤镜改半径 |
-| `--neutral-gray` | 「🌓 光影」组：50% 中性灰像素层 · 柔光 | 浅灰、深灰画笔涂亮、涂暗 |
-| `--dual-curves` | 「🌓 光影」组：提亮、压暗两个曲线调整层 · 明度 · 黑蒙版 | 低流量白画笔做 dodge & burn |
+| `--neutral-gray` | 「🌓 光影」组：50% 中性灰像素层 · 柔光 | 白、黑画笔（Soft Round，流量 1–3%）涂亮、涂暗 |
+| `--dual-curves` | 「🌓 光影」组：提亮、压暗两个曲线调整层 · 明度 · 黑蒙版 | 低流量白画笔（Soft Round，流量 2–5%）做 dodge & burn |
 | `--ai-light [档位\|look]` | 「🌓 光影」组：AI 光影，第一遍 dodge & burn（肤色不匀、黑眼圈、法令纹）画好的中性灰像素层 · 柔光；`--ai-light-on curves` 时是画好蒙版的压暗、提亮两个曲线调整层 | 开观察组检查；降不透明度；50% 灰（或在蒙版上涂黑）擦掉不要的；接着刷 |
 | `--eyes` | 「😊 五官」组：眼神光，盖印的智能对象 + USM 锐化 · 70% · 预涂虹膜 | 调不透明度；双击智能滤镜改锐化量 |
 | `--skin-finish 肤质` | 「💎 肤质 · 名字」组，七种：`dewy` 水润晶莹、`velvet` 绒雾奶绒、`satin` 缎光丝绸、`raw` 原生活人感、`film` 胶片颗粒、`flash` 冷白瓷、`bronze` 蜜糖琥珀。里面每一步一层：曲线调整层（压白、去黄、黑场、影调、补光、背景），像素层（匀肤色、血色、唇色、高光、水光唇），盖印的智能对象 + 高斯模糊（高光柔焦、柔化明暗、整体柔化），50% 灰叠加的智能对象 + 添加杂色（细绒颗粒、胶片颗粒）。在五官之上、调色之下 | 关掉组看修前；逐层调不透明度；像素层可以直接擦、接着画，曲线层擦蒙版 |
