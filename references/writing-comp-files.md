@@ -1,6 +1,6 @@
-# Compositor `.comp` 格式速查（写 format version 11 到 19，读到 23）
+# Compositor `.comp` 格式速查（写 format version 11 到 19，读到 24）
 
-依据 [robbietilton/Compositor](https://github.com/robbietilton/Compositor) 的 `docs/writing-comp-files.md`、`docs/project-format.md` 和 `Compositor/IO/ProjectStore.swift`（MIT，commit `22c7b8d5`，2026-10-08；版本 14–20 的规则和重载机制按 2026-10-26 的 `6d49a239`，版本 21 按 v1.6.2 的 `0bc0a8a`（2026-11-03），版本 22、23 按 v1.8.1 的 `12df222`（2026-11-28），1.8.2 的 `1a0e060`（2026-12-02）核对过没有变化，见文末）；图层效果一节依据 `Compositor/Document/LayerEffects.swift` 和 `Compositor/IO/ImageExporter.swift`（commit `b4bfdea8`，2026-10-09）；16 位和 HDR 图层（版本 12、13）依据 commit `e8c9e29`（2026-10-12，Compositor 1.5.1）。下面的 JSON 形状由 Compositor 自己的 Swift `Codable` 类型编码得到。
+依据 [robbietilton/Compositor](https://github.com/robbietilton/Compositor) 的 `docs/writing-comp-files.md`、`docs/project-format.md` 和 `Compositor/IO/ProjectStore.swift`（MIT，commit `22c7b8d5`，2026-10-08；版本 14–20 的规则和重载机制按 2026-10-26 的 `6d49a239`，版本 21 按 v1.6.2 的 `0bc0a8a`（2026-11-03），版本 22、23 按 v1.8.1 的 `12df222`（2026-11-28），1.8.2 的 `1a0e060`（2026-12-02）核对过没有变化，版本 24 按 v1.9.2 的 `e95f433`（2026-12-06），见文末）；图层效果一节依据 `Compositor/Document/LayerEffects.swift` 和 `Compositor/IO/ImageExporter.swift`（commit `b4bfdea8`，2026-10-09）；16 位和 HDR 图层（版本 12、13）依据 commit `e8c9e29`（2026-10-12，Compositor 1.5.1）。下面的 JSON 形状由 Compositor 自己的 Swift `Codable` 类型编码得到。
 
 > **Compositor 遇到任何一处不合规就静默拒绝整个工程**：画布保持原样，没有任何提示。手改后先运行 `retouch_builder.py --comp X.comp --check`。
 
@@ -162,15 +162,16 @@ Grain 的 `amount` 取 0–100，`size` 取 0.5–20 文档像素，`roughness` 
 
 ## 图层效果（effects）
 
-像素层可以带 `effects`，里面的 `stroke`、`shadow`、`colorOverlay`、`innerShadow`、`outerGlow`、`innerGlow` 各自可选。辉光用的是颜色叠加：
+像素层可以带 `effects`，里面的 `stroke`、`shadow`、`colorOverlay`、`innerShadow`、`outerGlow`、`innerGlow` 和（版本 24 起）`fill` 各自可选。辉光用的是颜色叠加：
 
 ```json
 "effects": { "colorOverlay": { "enabled": true, "red": 1, "green": 0.8157, "blue": 0.5412, "opacity": 1 } }
 ```
 
 - 颜色是 sRGB 0–1，`opacity` 0–1。`enabled` 可省略（等于开）；`false` 时效果保留在图层下、不显示。
-- 除 `enabled` 外**每个字段都必须写**（Swift 的 Codable 不会用默认值补缺），缺一个整个工程被拒。数值超出范围不会被拒，但这个效果不会显示。各字段：描边 `size`（0–500）、颜色、`opacity`、`inside`；投影和内阴影 `angle`（±360）、`distance`（0–5000）、`blur`（0–500）、颜色、`opacity`；外发光和内发光 `size`（0–500）、颜色、`opacity`。
+- 除 `enabled` 外**每个字段都必须写**（Swift 的 Codable 不会用默认值补缺），缺一个整个工程被拒。数值超出范围不会被拒，但这个效果不会显示。各字段：描边 `size`（0–500）、颜色、`opacity`、`inside`；投影和内阴影 `angle`（±360）、`distance`（0–5000）、`blur`（0–500）、颜色、`opacity`；外发光和内发光 `size`（0–500）、颜色、`opacity`；填充（`fill`）只有 `opacity`。
 - 绘制顺序：先把图层蒙版作用到像素上，再画效果（颜色叠加用 source-atop：颜色按 `opacity` 盖过像素自己的颜色，透明度不变），最后按图层的不透明度和混合模式与下方合成。所以滤色图层加了颜色叠加，叠上去的仍是滤色。
+- **填充（`fill`，版本 24）**：像 Photoshop 的填充不透明度，只让图层自己的像素淡到 `opacity`，颜色叠加、内发光、内阴影保持原来的强度（按图层形状），描边、投影、外发光不受影响；0 时只剩效果。只有颜色叠加 o、填充 f 时，预乘后是 f(1−o)·像素 + o·叠加色·α，也就是透明度乘 o + f − of。脚本的合成和 `--render` 按这个重现。
 - 调整层没有像素，Compositor 不给它画效果。
 - 画布预览时，带效果的图层按最长边不超过 1536 像素渲染；导出是全分辨率。
 
@@ -205,7 +206,16 @@ Compositor 给打开的工程算一个指纹：`manifest.json` 的字节，加�
 本 skill 写的图层形状不变，这两样都不写，只在已有工程里检查、原样保留：
 
 - **22：形状的内描边。** `shape` 里的 `strokeWidth`（文档像素，大于 0，最大 5000）和 `strokeRed`、`strokeGreen`、`strokeBlue`（0–1），四个要么都写、要么都不写；只有 `Rectangle`、`Ellipse` 能有，`Line` 不能。版本 1–21 的工程里出现它们，Compositor 整个拒绝。
-- **23：视频图层。** 图层的 `movie` 有三个必填字段：`bookmark`（原视频的只读书签，base64）、`duration`（大于 0）、`seconds`（播放位置，0 到 `duration`）。图层必须有 `imageFile`（当前那一帧），不能是文件夹，也不能带 `gif`。Compositor 1.7.2 到 1.8.2 只在版本**正好是 23** 的工程里接受它。
+- **23：视频图层。** 图层的 `movie` 有三个必填字段：`bookmark`（原视频的只读书签，base64）、`duration`（大于 0）、`seconds`（播放位置，0 到 `duration`）。图层必须有 `imageFile`（当前那一帧），不能是文件夹，也不能带 `gif`。Compositor 1.7.2 到 1.8.2 只在版本**正好是 23** 的工程里接受它，1.9.1 起 23 及以上都接受。
 - 1.6.2 到 1.8.2 之间，调整层、变换、图层效果、蒙版、文件夹的校验规则没有别的变化。1.8.2 把调整层的 `isValid` 改写成说得出哪个字段不合规的 `invalidField`，条件逐条相同；工程加载失败时 Compositor 照样不说原因，只有 MCP 的报错会写出字段名。
 - **1.8.2 的 MCP：** `get_project` 给出调整层时把它这一种的设置块补全（`hsvSettings`、`exposureSettings`、`blurRadius`、`filterLayerSettings.tonal`/`sharpen` 等），`set_adjustment` 可以只改嵌套块里的几个字段。经它改过的调整层存回工程时就带着这些补全的块，和在 Compositor 里新建的一样合规；脚本读设置时这些块优先于顶层的旧字段（和 Compositor 的 `resolved…` 一致），所以照常计算。
 - **显示规则变了（1.6.15 起）**：剪贴（`maskSourceID`）到同一文件夹里位于它下方、且没有显示出来的图层时，这一层也不显示，一层接一层往上传；以前会整层画出来。和格式版本无关，脚本的合成和 `--render` 按新规则。
+
+## 版本 24（Compositor 1.9.1 起，2026-12）
+
+新增图层效果「填充」（Fill）：`effects.fill` 只有 `opacity`（0–1，必填）和可省略的 `enabled`，含义见上面「图层效果」一节。版本 1–23 的工程里出现它，Compositor 整个拒绝（旧版 Compositor 也拒绝版本 24，而不是画出被填充隐藏的像素）。1.9.1 起每次保存都写成 24。同时视频图层不再要求版本**正好是** 23，23 及以上都行。
+
+本 skill 不写填充，只在已有工程里检查（版本、`opacity` 是否写了、范围）、原样保留，合成新图层和 `--render` 时按上面的算法重现，`--check` 的图层列表里写成 `fill 50%`。1.8.3 到 1.9.2 的其他改动（WebP 导出、16 位 PSD 导入、钢笔和铅笔画笔、液化和涂抹提速）不涉及工程格式；调整层、变换、蒙版、文件夹的校验规则没有变化。
+
+- **1.9 的画笔：** 画笔栏多了钢笔（Pen）和铅笔（Pencil），每个窗口一开始仍是原来的喷枪（Airbrush），它的笔尖和硬度没变，所以 `[BRUSH]` 给的数字照用；钢笔和铅笔硬度固定为 1，刷蒙版时别选它们。
+- **1.9 的 MCP：** `brush_stroke` 多了可选的 `brush`（`airbrush`、`pen`、`pencil`，默认 `airbrush`）。App 用到的 `list_projects`、`get_project`、`preview`、`save_project` 和它们的报错文字都没变。

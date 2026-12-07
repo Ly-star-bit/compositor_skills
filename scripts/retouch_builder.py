@@ -97,11 +97,12 @@ except ImportError as error:
 
 FORMAT = "com.compositor.project"
 FORMAT_VERSION = 11
-# The newest format this skill knows (Compositor 1.7.2 to 1.8.2, November-December 2026): 16-bit PNG layers from version 12,
+# The newest format this skill knows (Compositor 1.9.1 to 1.9.2, December 2026): 16-bit PNG layers from version 12,
 # OpenEXR (HDR) layers from 13, shape and GIF layers 14-17, the Filter menu's adjustment kinds 16-19 and 21 (Reduce
-# Noise), a Prism setting in 20, an inside stroke on rectangles and ellipses in 22, layers linked to a movie in 23.
-# Layers this skill adds are the kinds every version since 9 takes; a project keeps its own version number.
-NEWEST_VERSION = 23
+# Noise), a Prism setting in 20, an inside stroke on rectangles and ellipses in 22, layers linked to a movie in 23, the
+# Fill layer effect in 24. Layers this skill adds are the kinds every version since 9 takes; a project keeps its own
+# version number.
+NEWEST_VERSION = 24
 # Where the files a run writes wait until commit: a hidden folder in the package, outside images/ (see Project._stage).
 STAGING = ".retouch"
 MAX_SIDE = 30_000
@@ -168,6 +169,7 @@ KIND_VERSIONS = {
     "Vignette": 18, "Lens Effects": 18, "Tonal Contrast": 18, "Sharpen": 19, "Reduce Noise": 21,
 }
 FILTER_BLOCK_VERSIONS = {"vignette": 18, "tonal": 18, "lens": 18, "sharpen": 19, "reduceNoise": 21}
+EFFECT_VERSIONS = {"fill": 24}  # layer effects newer than the first six, and the format version each needs
 SAMPLINGS = {"Nearest", "Smooth", "High quality"}
 CHANNELS = {"RGB", "Red", "Green", "Blue"}
 UUID_PATTERN = re.compile(r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$")
@@ -2545,7 +2547,8 @@ class Project:
         if record.get("maskSourceID"):
             warn(f"clipping of '{record.get('name')}' is ignored when computing new layers", once=True)
         rgb, alpha = self.layer_pixels(record)
-        return blend(canvas, self._overlaid(rgb[part], record), alpha[part] * cover(), mode)
+        rgb, shown = self._overlaid(rgb[part], record)
+        return blend(canvas, rgb, alpha[part] * (cover() * shown), mode)
 
     def _draw_adjustment(self, canvas, settings, record, coverage, quiet, origin=(0, 0)):
         """An adjustment layer over `canvas` (placed at `origin` in the document), through `coverage`."""
@@ -2569,19 +2572,31 @@ class Project:
 
     @staticmethod
     def _overlaid(rgb, record):
-        """A layer's colors under its color overlay, as Compositor draws it: moved toward the overlay's color by its
-        opacity, alpha kept. Its other effects (stroke, shadows, glows) are left out."""
+        """A layer's colors under its color overlay and Fill, as Compositor draws them, and how much of its alpha
+        shows. The overlay moves the colors toward its color by its opacity o, alpha kept. Fill (format 24) fades the
+        layer's own pixels to its opacity f and leaves the overlay at its strength (LayerEffectsRenderer.faded in
+        1.9.1): premultiplied, f(1 - o)·pixel + o·color·alpha, so the alpha is scaled by o + f - of. Its other effects
+        (stroke, shadows, glows) are left out."""
         effects = record.get("effects") if isinstance(record.get("effects"), dict) else {}
-        overlay = effects.get("colorOverlay")
-        if isinstance(overlay, dict) and overlay.get("enabled") is not False and overlay.get("opacity", 1) > 0:
+        overlay, fill = effects.get("colorOverlay"), effects.get("fill")
+        on = isinstance(overlay, dict) and overlay.get("enabled") is not False and overlay.get("opacity", 1) > 0
+        o = float(overlay.get("opacity", 1)) if on else 0.0
+        f = 1.0
+        if isinstance(fill, dict) and fill.get("enabled") is not False and is_number(fill.get("opacity")):
+            f = min(1.0, max(0.0, float(fill["opacity"])))
+        shown = 1.0 if f >= 1 else o + f - o * f
+        if on:
             color = np.array([overlay.get(key, 0) for key in ("red", "green", "blue")], np.float32)
-            rgb = rgb + (color - rgb) * np.float32(overlay.get("opacity", 1))
-        others = sorted(kind for kind, effect in effects.items()
-                        if kind != "colorOverlay" and isinstance(effect, dict) and effect.get("enabled") is not False)
+            if f < 1:
+                rgb = (rgb * np.float32(f * (1 - o)) + color * np.float32(o)) / np.float32(max(shown, 1e-6))
+            else:
+                rgb = rgb + (color - rgb) * np.float32(o)
+        others = sorted(kind for kind, effect in effects.items() if kind not in ("colorOverlay", "fill")
+                        and isinstance(effect, dict) and effect.get("enabled") is not False)
         if others:
             warn(f"effects of '{record.get('name')}' ({', '.join(others)}) are left out when computing new layers",
                  once=True)
-        return rgb
+        return rgb, np.float32(shown)
 
     def render(self):
         """The whole project as Compositor exports it, flattened over white: 8-bit RGB."""
@@ -3270,8 +3285,8 @@ def shape_problems(shape, version):
 
 
 def movie_problems(record, version):
-    """What Compositor would refuse about a layer's link to a movie (version 23; kept as it is, never written here;
-    the frame shown is the layer's image). Compositor 1.8 takes it in version 23 alone, the newest it opens."""
+    """What Compositor would refuse about a layer's link to a movie (version 23 and up; kept as it is, never written
+    here; the frame shown is the layer's image). Compositor 1.8 took it in version 23 alone, 1.9.1 from 23 on."""
     movie, problems = record["movie"], []
     if version < 23:
         problems.append(f"a movie layer needs format version 23 (the project is {version})")
@@ -3335,6 +3350,7 @@ _CAST = {"angle": (-360, 360), "distance": (0, 5000), "blur": (0, 500), **_COLOR
 EFFECT_FIELDS = {
     "stroke": {"size": (0, 500), **_COLOR, "inside": bool}, "shadow": _CAST, "colorOverlay": _COLOR,
     "innerShadow": _CAST, "outerGlow": {"size": (0, 500), **_COLOR}, "innerGlow": {"size": (0, 500), **_COLOR},
+    "fill": {"opacity": (0, 1)},  # format 24 (Compositor 1.9.1): how much of the layer's own pixels show
 }
 
 
@@ -3441,6 +3457,9 @@ def validate_manifest(manifest, images_dir, staged=None):
                 bad(f"{label}: this adjustment needs format version {needed} (the project is {version})")
         if record.get("effects") is not None:
             problems.extend(f"{label}: {problem}" for problem in effect_problems(record["effects"]))
+            for kind, needed in EFFECT_VERSIONS.items():
+                if isinstance(record["effects"], dict) and record["effects"].get(kind) is not None and version < needed:
+                    bad(f"{label}: the {kind} effect needs format version {needed} (the project is {version})")
         problems.extend(f"{label}: {problem}" for problem in shape_problems(record.get("shape"), version))
         if record.get("movie") is not None:
             problems.extend(f"{label}: {problem}" for problem in movie_problems(record, version))
@@ -3948,7 +3967,7 @@ EYE_SHARPEN = 180  # percent, as the pixel layer's unsharp mask
 def pixel_fallback(project, kind, what):
     version = int(project.manifest.get("version") or 0)
     say(f"[OK] {what} is a pixel layer: the project is format version {version} and {kind} adjustment layers need "
-        f"{KIND_VERSIONS[kind]}. Saving it once in Compositor (1.5.x writes version 20, 1.8 {NEWEST_VERSION}) lets "
+        f"{KIND_VERSIONS[kind]}. Saving it once in Compositor (1.5.x writes version 20, 1.8 23, 1.9.1 {NEWEST_VERSION}) lets "
         f"the next run make a live one")
 
 
@@ -5596,6 +5615,9 @@ def describe(record):
         except (KeyError, TypeError, ValueError):
             color = "?"
         parts.append(f"color overlay {color}" + (" off" if overlay.get("enabled") is False else ""))
+    fill = (record.get("effects") or {}).get("fill") if isinstance(record.get("effects"), dict) else None
+    if isinstance(fill, dict) and is_number(fill.get("opacity")):
+        parts.append(f"fill {round(fill['opacity'] * 100)}%" + (" off" if fill.get("enabled") is False else ""))
     if not record.get("isVisible", True):
         parts.append("hidden")
     return f"{record['name']}  [{', '.join(parts)}]"
@@ -5706,7 +5728,8 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-# Compositor's brush, as its source has it (1.8.2: BrushStroke.swift, BrushControls.swift, EditorSession+Brush.swift):
+# Compositor's brush, as its source has it (1.8.2: BrushStroke.swift, BrushControls.swift, EditorSession+Brush.swift;
+# 1.9 added Pen and Pencil tips beside it in the Brush bar, the Airbrush, each window's first, unchanged):
 # Size 1-2000 canvas pixels, Hardness, Opacity and Smoothing 0-100, and no Flow. Opacity caps a whole stroke (going
 # over a place again in the same stroke adds nothing); the next stroke adds to what is there, so n strokes at o leave
 # 1 - (1 - o)^n. At Hardness 0 the tip fades as a Gaussian to nothing at 1.35 x Size, half strength about 2/3 of Size

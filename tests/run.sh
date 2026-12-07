@@ -1603,6 +1603,81 @@ EOF
     refused "a movie without its duration" wd.comp
     cp -R vl.comp wg.comp && extras wg.comp 23 "{$movie, \"gif\": {}}"
     refused "a layer that is both a movie and a GIF" wg.comp
+    # Compositor 1.9.1 saves format 24: the Fill layer effect, and a movie layer no longer only in 23
+    cp -R vl.comp f.comp && extras f.comp 24 "{$movie, \"effects\": {\"fill\": {\"opacity\": 0.5}}}"
+    "$VALIDATE" f.comp > /dev/null; want 0 $? "a format-24 project with a Fill effect on a movie layer passes"
+    build --comp f.comp --check > /dev/null 2>&1; want 0 $? "...and passes --check"
+    has "...which names the fill" grep -m1 "fill 50%" <(build --comp f.comp --check 2>&1)
+    cp f.comp/manifest.json f.before.json
+    build --comp f.comp --delicious-skin --grain --no-checks > f.log 2>&1; want 0 $? "...and takes new layers"
+    lacks "...with no warning that the format is newer than the skill knows" grep -m1 "newer than" f.log
+    lacks "...nor that an effect is left out" grep -m1 "left out when computing" f.log
+    "$PY" - <<'EOF'
+import json
+a, b = (json.load(open(p)) for p in ("f.before.json", "f.comp/manifest.json"))
+x = a["layers"][0]
+y = next(l for l in b["layers"] if l["id"] == x["id"])
+fine = b["version"] == 24 and x == y and len(b["layers"]) > len(a["layers"])
+print("  ok: ...still format 24, the fill and the movie untouched" if fine else f"  BAD: version {b['version']}, {y}")
+EOF
+    "$VALIDATE" f.comp > /dev/null; want 0 $? "...and still passes"
+    cp -R vl.comp f23.comp && extras f23.comp 23 '{"effects": {"fill": {"opacity": 0.5}}}'
+    refused "a Fill effect in a format-23 project" f23.comp
+    cp -R vl.comp fr.comp && extras fr.comp 24 '{"effects": {"fill": {"opacity": 1.5}}}'
+    refused "a Fill opacity over 1" fr.comp
+    cp -R vl.comp fm.comp && extras fm.comp 24 '{"effects": {"fill": {"enabled": true}}}'
+    refused "a Fill effect without its opacity" fm.comp
+    # Fill as Compositor draws it (LayerEffectsRenderer.faded): the layer's own pixels fade, its color overlay stays
+    build --init "$SMALL" --comp fg.comp --glow mist --no-checks > /dev/null 2>&1
+    "$PY" - <<'EOF'
+import json, shutil
+def variant(name, change):
+    shutil.copytree("fg.comp", name)
+    path = f"{name}/manifest.json"; m = json.load(open(path)); m["version"] = 24
+    change(next(l for l in m["layers"] if (l.get("effects") or {}).get("colorOverlay")))
+    json.dump(m, open(path, "w"), ensure_ascii=False)
+variant("fg_hidden.comp", lambda l: l.update(isVisible=False))
+variant("fg_fill0.comp", lambda l: l["effects"].update(fill={"opacity": 0}))
+variant("fg_half.comp", lambda l: l.update(opacity=l["opacity"] * 0.5))
+variant("fg_fill5.comp", lambda l: l["effects"].update(fill={"opacity": 0.5}))
+variant("fg_over.comp", lambda l: l["effects"]["colorOverlay"].update(enabled=True, red=1, green=0.6, blue=0.3))
+variant("fg_overfill.comp", lambda l: (l["effects"]["colorOverlay"].update(enabled=True, red=1, green=0.6, blue=0.3),
+                                       l["effects"].update(fill={"opacity": 0.3})))
+EOF
+    for v in hidden fill0 half fill5 over overfill; do build --comp "fg_$v.comp" --render "fg_$v.png" > "fg_$v.log" 2>&1; done
+    "$PY" - <<'EOF'
+import numpy as np
+from PIL import Image
+px = lambda v: np.asarray(Image.open(f"fg_{v}.png").convert("RGB")).astype(int)
+for a, b, label in (("hidden", "fill0", "Fill 0 with the overlay off draws nothing of the layer"),
+                    ("half", "fill5", "Fill 50% with the overlay off is the layer at half opacity"),
+                    ("over", "overfill", "under a full color overlay, Fill changes nothing (the overlay keeps its strength)")):
+    d = np.abs(px(a) - px(b)).max()
+    print(f"  ok: {label}" if d <= 1 else f"  BAD: {label}: max difference {d}")
+print("  ok: ...and the fill makes a difference" if np.abs(px("hidden") - px("fill5")).max() > 3 else "  BAD: the fill did nothing")
+EOF
+    lacks "...with no warning about effects" grep -h "left out when computing\|newer than" fg_*.log
+    # A part-strength overlay under a part Fill, worked out the way Compositor's CPU code draws it (faded, 1.9.1):
+    # the pixels recolored source-atop, the overlay alone kept to their shape, the two mixed by the Fill
+    "$PY" - "$S" <<'EOF'
+import os, sys
+import numpy as np
+sys.path.insert(0, os.path.dirname(sys.argv[1])); import retouch_builder as rb
+rng = np.random.default_rng(7)
+rgb, a = rng.random((64, 64, 3)).astype(np.float32), rng.random((64, 64, 1)).astype(np.float32)
+c, worst = np.array([1.0, 0.6, 0.3], np.float32), 0.0
+for o, f in ((0.5, 0.4), (0.25, 0.0), (0.8, 0.9), (0.6, 1.0)):
+    styled = rgb * a * (1 - o) + c * o * a             # premultiplied; alpha a
+    alone = c * o * a                                    # alpha o * a
+    want = alone * (1 - f) + styled * f
+    want_alpha = o * a * (1 - f) + a * f
+    record = {"name": "t", "effects": {"colorOverlay": {"red": 1, "green": 0.6, "blue": 0.3, "opacity": o},
+                                       "fill": {"opacity": f}}}
+    got, shown = rb.Project._overlaid(rgb, record)
+    worst = max(worst, float(np.abs(got * a * shown - want).max()), float(np.abs(a * shown - want_alpha).max()))
+print(f"  ok: a part overlay under a part Fill comes out as Compositor draws it (worst {worst:.1e})" if worst < 1e-5
+      else f"  BAD: overlay with Fill off by {worst}")
+EOF
 }
 
 suite_timing() {  # on request: a 24-megapixel photo through the dr5 preset with the neutral gray

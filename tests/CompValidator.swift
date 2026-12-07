@@ -10,6 +10,8 @@
 // MovieFramePicker.swift at v1.8.1 (12df222, 2026-11-28); the other files' rules are the same there as at v1.6.2.
 // v1.8.2 (1a0e060, 2026-12-02) changes no rule: its LayerAdjustment.swift turns isValid into invalidField, the first
 // field out of range (condition for condition the same), which is mirrored so a failure here names it too.
+// Format 24 (the Fill layer effect) and the movie rule's "23 and up" are from ProjectStore.swift and LayerEffects.swift
+// at v1.9.2 (e95f433, 2026-12-06), where 1.9.1 (bae2e81) brought them; nothing else in these files changed since v1.8.2.
 // Types this skill never writes (text, GIF) are stubbed, and errors carry a reason so a failure says which rule
 // tripped. Effects out of range fail here, though Compositor loads them (and then doesn't draw them).
 //
@@ -60,7 +62,7 @@ enum ProjectError: Error, CustomStringConvertible {
 
 // MARK: - ProjectStore.swift
 struct ProjectManifest: Codable {
-    static let current = 23
+    static let current = 24
     static let supported = 1...ProjectManifest.current
     var format = "com.compositor.project"
     var version = ProjectManifest.current
@@ -138,7 +140,7 @@ struct CanvasGuide: Codable {
     let position: Double
 }
 
-// MARK: - LayerEffects.swift (b4bfdea): the Codable effect records, verbatim apart from 'nonisolated'
+// MARK: - LayerEffects.swift (b4bfdea; FillEffect from v1.9.2): the Codable effect records, verbatim apart from 'nonisolated'
 struct PaletteColor: Equatable { var red: CGFloat; var green: CGFloat; var blue: CGFloat }
 /// A line drawn around what the layer shows, outside its edge or inside it.
 struct StrokeEffect: Codable, Equatable, Sendable {
@@ -260,6 +262,16 @@ struct InnerGlowEffect: Codable, Equatable, Sendable {
     }
 }
 
+/// How much of the layer's own pixels show, leaving its other effects as they are: at 0% only a stroke, a shadow,
+/// a glow or an overlay is left, as Photoshop's Fill opacity does. (v1.9.2)
+struct FillEffect: Codable, Equatable, Sendable {
+    var enabled: Bool? = nil
+    var isEnabled: Bool { enabled ?? true }
+    /// Added to fade the pixels, so it starts with them gone.
+    var opacity: Double = 0
+    var isValid: Bool { opacity.isFinite && (0...1).contains(opacity) }
+}
+
 /// What a layer draws around itself. Kept with the layer, so it follows every edit and can be changed or removed
 /// at any time; the pixels themselves are never touched.
 struct LayerEffects: Codable, Equatable, Sendable {
@@ -269,11 +281,14 @@ struct LayerEffects: Codable, Equatable, Sendable {
     var innerShadow: InnerShadowEffect? = nil
     var outerGlow: OuterGlowEffect? = nil
     var innerGlow: InnerGlowEffect? = nil
-    var isEmpty: Bool { stroke == nil && shadow == nil && colorOverlay == nil && innerShadow == nil && outerGlow == nil && innerGlow == nil }
+    var fill: FillEffect? = nil
+    var isEmpty: Bool {
+        stroke == nil && shadow == nil && colorOverlay == nil && innerShadow == nil && outerGlow == nil && innerGlow == nil && fill == nil
+    }
     var isValid: Bool {
         (stroke?.isValid ?? true) && (shadow?.isValid ?? true)
             && (colorOverlay?.isValid ?? true) && (innerShadow?.isValid ?? true)
-            && (outerGlow?.isValid ?? true) && (innerGlow?.isValid ?? true)
+            && (outerGlow?.isValid ?? true) && (innerGlow?.isValid ?? true) && (fill?.isValid ?? true)
     }
 }
 
@@ -644,11 +659,14 @@ func validate(_ manifest: ProjectManifest) throws {
           manifest.layers.count <= 10_000 else { throw ProjectError.tooLarge("canvas or layer count") }
     for layer in manifest.layers {
         if let movie = layer.movie {
-            guard manifest.version == 23, layer.imageFile != nil, layer.isGroup != true, layer.gif == nil,
+            guard manifest.version >= 23, layer.imageFile != nil, layer.isGroup != true, layer.gif == nil,
                   movie.duration.isFinite, movie.duration > 0, (0...movie.duration).contains(movie.seconds) else { throw ProjectError.invalid("movie on \(layer.name)") }
         }
         if layer.shape?.smoothing == true {
             guard manifest.version >= 14 else { throw ProjectError.invalid("shape smoothing needs v14") }
+        }
+        if layer.effects?.fill != nil {
+            guard manifest.version >= 24 else { throw ProjectError.invalid("the Fill effect on \(layer.name) needs v24") }
         }
         if let shape = layer.shape, shape.lineStyle != nil || shape.lineCap != nil {
             guard manifest.version >= 15, shape.kind == .line else { throw ProjectError.invalid("line style on \(layer.name)") }

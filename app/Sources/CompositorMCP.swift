@@ -8,7 +8,8 @@ import AppKit
 /// The server is started for one question at a time, over stdin and stdout, and hands it to the running Compositor as
 /// a file to open in the background. That would start a Compositor that isn't running, and brings back a closed or
 /// minimized window, so the caller makes sure neither is the case. Read from the source of Compositor 1.8.1; 1.8.2
-/// answers what is asked here the same way (its get_project tells more about adjustment layers, which isn't read).
+/// to 1.9.2 answer what is asked here the same way (1.8.2's get_project tells more about adjustment layers, which
+/// isn't read; 1.9 gave brush_stroke a brush, which isn't used).
 @MainActor final class CompositorMCP {
     enum Answer: Equatable {
         case outcome(CompositorLink.SaveOutcome)
