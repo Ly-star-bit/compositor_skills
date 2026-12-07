@@ -36,6 +36,12 @@ except ImportError as _error:  # said again, with the fix, when a command needs 
     _IMPORT_ERROR = _error
 
 SUFFIX = "_液化"
+# --person: the tone on the person only. The selection starts from PhotoCraft's Select Subject (or from nothing), is
+# put right with the Selection Brush (0.24.2 on), feathered, and kept as this channel; the person's tone layers take it
+# as their mask, the surroundings' layers the rest (and start turned off: the background keeps its colour).
+PERSON_CHANNEL = "人物"
+SURROUNDINGS_PREFIX = "色调 · 环境"  # a tone layer named so is for the surroundings when it doesn't say ("on")
+ROLES = ("person", "surroundings", "all")
 DOCUMENTS = (".pcraft", ".psd", ".psb")  # layered: looked at as PhotoCraft renders them
 _warned = []
 
@@ -788,6 +794,27 @@ def caption_check(photo, dx, dy, captions):
     return rows
 
 
+def person_picture(result, chosen, person, side=1500):
+    """The result twice, gridded in whole-picture pixels: as it is, and with what is not the person tinted magenta
+    and the selection's edge drawn; the strokes of the person file on both (green adds, red takes away)."""
+    weight = chosen.astype(np.float32)[..., None] / 255
+    tinted = result.astype(np.float32) * (0.3 + 0.7 * weight) + np.array([160, 0, 255], np.float32) * (1 - weight) * 0.45
+    tinted = np.clip(tinted, 0, 255).astype(np.uint8)
+    edge = cv2.dilate(cv2.Canny((chosen > 127).astype(np.uint8) * 255, 50, 150), np.ones((3, 3), np.uint8),
+                      iterations=max(1, round(max(result.shape[:2]) / side)))
+    tinted[edge > 0] = (255, 255, 0)
+    plain, scale, step = grid_view(result, None, side, 0)
+    tinted = grid_view(tinted, None, side, step)[0]
+    for tile in (plain, tinted):
+        for stroke in person["strokes"]:
+            colour = (0, 200, 0) if stroke["mode"] == "add" else (0, 0, 255)
+            points = np.round(np.array(stroke["points"]) * scale).astype(np.int32).reshape(-1, 1, 2)
+            cv2.polylines(tile, [points], stroke["closed"], colour, 2, cv2.LINE_AA)
+    label(plain, "result", (8, 44))  # below the grid's x labels
+    label(tinted, "magenta: not the person (keeps its colour); cyan: the selection's edge", (8, 44))
+    return side_by_side([plain, tinted])
+
+
 def heat_picture(photo, dx, dy, marks=()):
     small, scale = fit(photo, 1500)
     magnitude = np.hypot(dx, dy)
@@ -867,7 +894,8 @@ def read_source(path):
 
 
 def tone_layers(tone):
-    """A tone file -> [(command, name, opacity, params)]."""
+    """A tone file -> [(command, name, opacity, params, role)]. The role (`on`: person, surroundings or all) only
+    counts with --person; a layer that doesn't say is for the surroundings when its name starts with 色调 · 环境."""
     layers = tone.get("layers") if isinstance(tone, dict) else None
     if not isinstance(layers, list):
         raise Fail("a tone file is {\"layers\": [{\"command\": \"layer.newAdjustmentLayer.curves\", \"name\": ..., "
@@ -880,8 +908,147 @@ def tone_layers(tone):
         opacity = float(layer.get("opacity", 1.0))
         if not 0 < opacity <= 1:
             raise Fail(f"tone layer #{index + 1}: `opacity` is between 0 and 1")
-        out.append((command, layer.get("name") or f"色调 {index + 1}", opacity, layer["params"]))
+        name = layer.get("name") or f"色调 {index + 1}"
+        role = layer.get("on") or ("surroundings" if name.startswith(SURROUNDINGS_PREFIX) else "person")
+        if role not in ROLES:
+            raise Fail(f"tone layer #{index + 1}: `on` is person, surroundings or all")
+        out.append((command, name, opacity, layer["params"], role))
     return out
+
+
+def closes(points, size):
+    """Whether PhotoCraft's Selection Brush fills what an Add stroke encloses (closes() in its 0.24.2 source): the
+    gap from the last point back to the first within half the loop's radius plus 0.7 tip sizes, less 6 px."""
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    radius = (max(xs) - min(xs) + max(ys) - min(ys)) / 4.0
+    gap = math.hypot(points[-1][0] - points[0][0], points[-1][1] - points[0][1])
+    return len(points) >= 3 and gap <= 0.5 * radius + 0.7 * size - 6.0
+
+
+def open_pieces(points, size):
+    """An open stroke as pieces none of which the Selection Brush would close and fill, each overlapping the next
+    by a point so the line has no gap."""
+    if not closes(points, size) or len(points) < 4:
+        return [points]
+    half = len(points) // 2
+    return open_pieces(points[:half + 1], size) + open_pieces(points[half:], size)
+
+
+def read_person(spec, width, height):
+    """--person: `subject`, or a JSON file {"start": "subject"|"none", "add": [stroke], "subtract": [stroke],
+    "feather": px}, a stroke being {"points": [[x, y], ...], "size": px, "closed": bool}. A closed stroke is its
+    outline: what it encloses is added or taken away whole; an open one brushes along its line."""
+    if spec == "subject":
+        person = {"start": "subject"}
+    else:
+        person = load_json(spec, "person file")
+        if not isinstance(person, dict):
+            raise Fail("a person file is a JSON object: {\"start\": \"subject\", \"add\": [...], \"subtract\": [...]}")
+    start = person.get("start", "subject")
+    if start not in ("subject", "none"):
+        raise Fail("a person file's `start` is subject (PhotoCraft's Select Subject) or none (only the strokes)")
+    strokes = []
+    for mode in ("add", "subtract"):
+        entries = person.get(mode) or []
+        if not isinstance(entries, list):
+            raise Fail(f"a person file's `{mode}` is a list of strokes")
+        for index, entry in enumerate(entries, 1):
+            name = f"{mode} #{index}"
+            points = entry.get("points") if isinstance(entry, dict) else None
+            if not isinstance(points, list) or len(points) < 1 or not all(
+                    isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) for p in points):
+                raise Fail(f"{name}: `points` is a list of [x, y] in picture pixels")
+            for x, y in points:
+                if not (0 <= x < width and 0 <= y < height):
+                    raise Fail(f"{name}: the point [{x:g}, {y:g}] is outside the {width} x {height} picture")
+            size = entry.get("size", 40)
+            if not isinstance(size, (int, float)) or not 1 <= size <= 5000:
+                raise Fail(f"{name}: `size` is the brush in pixels, 1 to 5000")
+            closed = bool(entry.get("closed", False))
+            if closed and len(points) < 3:
+                raise Fail(f"{name}: a closed stroke is an outline of at least three points")
+            strokes.append(dict(name=name, mode=mode, points=[[float(x), float(y)] for x, y in points],
+                                size=float(size), closed=closed))
+    feather = person.get("feather", max(1.0, round(0.0015 * max(width, height), 1)))
+    if not isinstance(feather, (int, float)) or not 0 <= feather <= 200:
+        raise Fail("a person file's `feather` is the selection's soft edge in pixels, 0 to 200")
+    if start == "none" and not any(s["mode"] == "add" for s in strokes):
+        raise Fail("a person file that starts from none needs `add` strokes: the outline of each person, closed")
+    return dict(start=start, strokes=strokes, feather=float(feather))
+
+
+def deselect(session):
+    """Select › Deselect, which the engine refuses when nothing is selected."""
+    try:
+        session.command("select.deselect", {})
+    except McpError as error:
+        if "no selection" not in str(error):
+            raise
+
+
+def has_command(session, command):
+    return any(isinstance(row, dict) and row.get("id") == command
+               for row in session.call("command_list", {"filter": command}) or [])
+
+
+def channel_names(session):
+    inspected = session.call("doc_inspect")
+    document = (inspected.get("document") or inspected) if isinstance(inspected, dict) else {}
+    alpha = ((document.get("channels") or {}).get("alpha") or []) if isinstance(document, dict) else []
+    return [channel.get("name") for channel in alpha if isinstance(channel, dict)]
+
+
+def save_channel(session, name):
+    """The selection kept as the channel `name`, replacing one of that name (a re-run adds no second)."""
+    if name in channel_names(session):
+        session.command("select.saveSelection", {"channel": name, "operation": "replace"})
+    else:
+        session.command("select.saveSelection", {"name": name})
+
+
+def select_person(session, person):
+    """Make the person's selection on the open document as it shows (after the liquify) and keep it as the channel
+    PERSON_CHANNEL. Returns one line per stroke saying what it did."""
+    lines = []
+    deselect(session)
+    if person["start"] == "subject":
+        session.command("select.subject", {"sampleAllLayers": True})
+    for stroke in person["strokes"]:
+        points, size, add = stroke["points"], stroke["size"], stroke["mode"] == "add"
+        if stroke["closed"]:
+            if points[-1] != points[0]:
+                points = points + [points[0]]
+            while not closes(points, size):  # a small outline needs a broader tip to count as closed
+                size += 1.0
+            if add:
+                made = session.command("select.brush", {"points": points, "size": size, "hardness": 50, "mode": "add"})
+                filled = isinstance(made, dict) and made.get("filled")
+            else:  # Subtract never fills an outline: the outline is filled on its own, then taken away
+                session.command("select.saveSelection", {"name": "· 人物（制作中）"})
+                deselect(session)
+                made = session.command("select.brush", {"points": points, "size": size, "hardness": 50, "mode": "add"})
+                filled = isinstance(made, dict) and made.get("filled")
+                session.command("select.saveSelection", {"name": "· 去掉的部分（制作中）"})
+                session.command("select.loadSelection", {"channel": "· 人物（制作中）"})
+                session.command("select.loadSelection", {"channel": "· 去掉的部分（制作中）", "operation": "subtract"})
+                for name in ("· 人物（制作中）", "· 去掉的部分（制作中）"):
+                    session.command("channel.delete", {"channel": name})
+            if not filled:
+                raise Fail(f"{stroke['name']}: the Selection Brush did not fill this outline ({made}): give it more points "
+                           "along the edge, the last near the first")
+            lines.append(f"{stroke['name']}: outline of {len(points)} points, {'added' if add else 'taken away'} whole")
+        else:
+            pieces = open_pieces(points, size)
+            for piece in pieces:
+                session.command("select.brush", {"points": piece, "size": size, "hardness": 50,
+                                                  "mode": "add" if add else "subtract"})
+            lines.append(f"{stroke['name']}: brushed along {len(points)} points, {size:g} px"
+                         + (f" (in {len(pieces)} pieces, so its ends don't close it)" if len(pieces) > 1 else ""))
+    if person["feather"] > 0:
+        session.command("select.modify.feather", {"radius": person["feather"]})
+    save_channel(session, PERSON_CHANNEL)
+    return lines
+
 
 
 def new_layer(session, command, params):
@@ -892,9 +1059,11 @@ def new_layer(session, command, params):
     return layer
 
 
-def build_document(engine, staged, strokes, layers, jpg, pcraft, quality, layered):
+def build_document(engine, staged, strokes, layers, jpg, pcraft, quality, layered, person=None, mask=None):
     """Whatever the file holds stays below, untouched. On top: a stamp of what is visible (盖印图层) as a Smart
-    Object with the liquify as its smart filter, then the tone as adjustment layers."""
+    Object with the liquify as its smart filter, then the tone as adjustment layers. With `person`, the person's
+    selection (select_person) masks the tone layers by their role, and `mask` gets it as a picture (white = the
+    person). Returns select_person's lines."""
     session = engine.session
     session.call("doc_open", {"path": staged})
     try:
@@ -908,12 +1077,35 @@ def build_document(engine, staged, strokes, layers, jpg, pcraft, quality, layere
                 session.call("doc_inspect")["activeLayer"]
             session.command("filter.liquify", {"strokes": strokes, "layer": stamp})
             session.command("layer.setProps", {"layer": stamp, "name": "液化 · 盖印（智能滤镜）"})
-        for command, name, opacity, params in layers:
-            layer = new_layer(session, command, params)
-            session.command("layer.setProps", {"layer": layer, "name": name, "opacity": round(opacity, 4)})
+        lines = select_person(session, person) if person else []
+        for role in (("person", "surroundings", "all") if person else (None,)):
+            if role == "surroundings":
+                session.command("select.loadSelection", {"channel": PERSON_CHANNEL, "invert": True})
+            elif role == "all":
+                deselect(session)
+            for command, name, opacity, params, on in layers:
+                if role is not None and on != role:
+                    continue
+                layer = new_layer(session, command, params)  # with a selection, it becomes the layer's mask
+                props = {"layer": layer, "name": name, "opacity": round(opacity, 4)}
+                if role == "surroundings":
+                    props["visible"] = False
+                session.command("layer.setProps", props)
+        if person:
+            deselect(session)
         session.call("doc_save", {"path": jpg, "quality": quality})
         if pcraft:
             session.call("doc_save", {"path": pcraft})
+        if person and mask:  # the selection as a picture, on a layer of this copy only: the files are written
+            session.command("layer.selectTop")
+            session.command("layer.new.layer", {})
+            session.command("select.all", {})
+            session.command("edit.fill", {"contents": "black"})
+            session.command("select.loadSelection", {"channel": PERSON_CHANNEL})
+            session.command("edit.fill", {"contents": "white"})
+            deselect(session)
+            session.call("doc_save", {"path": mask})
+        return lines
     finally:
         session.call("doc_close")
 
@@ -959,6 +1151,8 @@ def command_apply(args):
                        "Give --out another name")
     if not os.path.isdir(os.path.dirname(out)):
         raise Fail(f"no folder {os.path.dirname(out)}")
+    if args.person and not args.tone:
+        raise Fail("--person keeps the tone to the person: it needs --tone")
     if not args.plan and not args.tone:
         raise Fail("nothing to do: give --plan, --tone or both")
     if args.reference and os.path.exists(args.reference) and os.path.samefile(args.reference, photo_path):
@@ -975,6 +1169,11 @@ def command_apply(args):
             raise Fail("a plan is a JSON object: {\"parts\": [...], \"captions\": [...]}")
     tone = load_json(args.tone, "tone file") if args.tone else None
     layers = tone_layers(tone) if tone else []
+    person = None
+    if args.person:
+        if not layers:
+            raise Fail("--person keeps the tone to the person: the tone file has no layers")
+        person = read_person(args.person, width, height)
     if not 0 < args.strength <= 1.8:
         raise Fail("--strength is above 0 and at most 1.8 (1 = the plan as written)")
     contours, nudges, dabs = read_plan(plan, args.strength, width, height)
@@ -1071,6 +1270,16 @@ def command_apply(args):
 
     engine = Engine()
     try:
+        if person and not has_command(engine.session, "select.brush"):
+            raise Fail("--person needs PhotoCraft's Selection Brush (select.brush), which photocraft-cli has from "
+                       "0.24.2: nothing written. Leave out --person, or use the photocraft-cli this skill downloads")
+        if person:
+            words = {"person": "on the person (masked to the selection)",
+                     "surroundings": "on the surroundings (masked to the rest, turned off: the background keeps its "
+                                     "colour; turn it on in PhotoCraft to tone the background too)",
+                     "all": "everywhere (its `on` says all)"}
+            for _, name, _, _, role in layers:
+                say(f"[OK] tone layer 「{name}」: {words[role]}")
         strokes, report_rows, caption_rows, strain, marks = [], [], [], None, []
         dx = dy = None
         if contours or nudges or dabs:
@@ -1154,7 +1363,10 @@ def command_apply(args):
         say("[STEP] building the document: " + ("its layers" if layered else "the photo") + " below"
             + (", a stamp of what is visible above with the liquify as its smart filter" if strokes else "")
             + (f", {len(layers)} tone layers on top" if layers else ""))
-        build_document(engine, staged, strokes, layers, staged_jpg, staged_pcraft, args.quality, layered)
+        mask_png = engine.path("person-mask.png") if person else None
+        for line in build_document(engine, staged, strokes, layers, staged_jpg, staged_pcraft, args.quality, layered,
+                                   person, mask_png):
+            say(f"[OK] person: {line}")
         result = read_picture(staged_jpg)
         if result.shape != photo.shape:
             raise Fail("the engine's picture is not the photo's size; nothing written")
@@ -1167,6 +1379,18 @@ def command_apply(args):
             label(tiles[2], "reference")
         pictures = [os.path.join(checks, "overview.jpg")]
         write_picture(pictures[0], side_by_side(tiles))
+        if person:
+            chosen = read_raw(mask_png, cv2.IMREAD_GRAYSCALE)
+            if chosen is None or chosen.shape != result.shape[:2]:
+                raise Fail("the engine did not hand back the person's selection; nothing written")
+            share = float(chosen.mean()) / 255
+            pictures.insert(0, os.path.join(checks, "person.jpg"))
+            write_picture(pictures[0], person_picture(result, chosen, person))
+            say(f"[OK] person: the selection covers {100 * share:.0f}% of the picture, feathered {person['feather']:g} px, "
+                f"kept as the channel 「{PERSON_CHANNEL}」")
+            if share < 0.03 or share > 0.97:
+                warn(f"the person's selection covers {100 * share:.0f}% of the picture: it has missed the person. Read "
+                     "person.jpg and fix it (SKILL.md, 只给人调色)")
         for view in views:
             pictures.append(os.path.join(checks, f"{view['name']}.jpg"))
             write_picture(pictures[-1], side_by_side(view_tiles(view, result)))
@@ -1199,7 +1423,8 @@ def command_apply(args):
         if pcraft:
             place(staged_pcraft, pcraft)
             written["pcraft"] = stamp(pcraft)
-        record = {"photo": photo_path, "plan": plan, "strength": args.strength, "tone": tone, "written": written}
+        record = {"photo": photo_path, "plan": plan, "strength": args.strength, "tone": tone, "person": person,
+                  "written": written}
         with open(sidecar, "w", encoding="utf-8") as handle:
             json.dump(record, handle, ensure_ascii=False, indent=1)
         with open(os.path.join(checks, "report.json"), "w", encoding="utf-8") as handle:
@@ -1393,12 +1618,13 @@ def command_tone(args):
                         if score < best[0] - 0.05:
                             best = (score, hue, saturation)
                 if best[1] or best[2]:
-                    layers.append({"command": "layer.newAdjustmentLayer.hueSaturation", "name": "色调 · 环境",
+                    layers.append({"command": "layer.newAdjustmentLayer.hueSaturation", "name": "色调 · 环境", "on": "surroundings",
                                    "params": {named: {"hue": best[1], "saturation": best[2], "lightness": 0,
                                                       "range": band}}})
                     say(f"[OK] surroundings: {named} range {band}, hue {best[1]:+d}, saturation {best[2]:+d}")
         if curves:
-            layers.append({"command": "layer.newAdjustmentLayer.curves", "name": "色调 · 肤色与白", "params": curves})
+            layers.append({"command": "layer.newAdjustmentLayer.curves", "name": "色调 · 肤色与白", "on": "person",
+                           "params": curves})
         if not layers:
             raise Fail("the photo already matches the reference on these patches: no tone layers needed")
         steps = [(layer["command"].replace("layer.newAdjustmentLayer.", "image.adjustments."), layer["params"])
@@ -1525,6 +1751,8 @@ def parse_args(argv):
     apply.add_argument("--rounds", type=int, default=5, help="corrections against the measured field (default 5)")
     apply.add_argument("--quality", type=int, default=97, help="JPEG quality (default 97)")
     apply.add_argument("--force", action="store_true", help="replace a result that was changed since it was written")
+    apply.add_argument("--person", help="tone the person only: `subject` (PhotoCraft's Select Subject) or a person "
+                                        "file (JSON) that puts it right with the Selection Brush; see SKILL.md")
     tone = commands.add_parser("tone", help="tone layers that bring the photo's colours to a reference's")
     tone.add_argument("photo")
     tone.add_argument("reference")

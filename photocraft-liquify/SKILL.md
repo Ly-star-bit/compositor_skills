@@ -262,6 +262,35 @@ L="${CLAUDE_SKILL_DIR}/scripts/pcraft_liquify.py"
 
 调色只对齐**颜色**，不改明暗和光比：参考图是暗调、照片是亮调时，成品仍然是亮调，这一点要如实告诉用户。
 
+#### 只给人调色（`--person`）
+
+用户说"只调人、背景别动"，或者调色把背景也带偏了（墙、天空、绿植跟着变色）时，加 `--person`：调色层只作用在人身上，背景保持原色。需要 PhotoCraft 0.24.2 起的选区画笔；引擎太旧时脚本直接报错、什么都不写，不会悄悄改成整张调色。
+
+```bash
+"$PY" "$L" apply "/path/photo.jpg" --plan /tmp/work/plan.json --tone /tmp/work/tone.json --person subject
+```
+
+1. **先用 `--person subject` 跑一次**：PhotoCraft 的「选择主体」自动选人（在液化之后的画面上选）。
+2. **读 `person.jpg`（必须，排在 `[READ]` 第一张）**：左边是成品，右边洋红色的是"不是人、保持原色"的部分，青色线是选区的边，两边都画了坐标网格。逐项看：
+   - 人的每一部分（头发、手、衣服、鞋）都不是洋红色？
+   - 人以外的东西（背景里的徽标、和衣服同色的道具、海报上的人像）都是洋红色？
+   - 合影里每个人都选上了？
+3. **选错了就写 person.json 修**，坐标照着 `person.jpg` 的网格读（是液化之后的位置），用 `--person /tmp/work/person.json` 重跑，再读 `person.jpg`，直到对为止：
+
+```json
+{"start": "subject",
+ "subtract": [{"points": [[1880, 180], [2200, 180], [2200, 1150], [1880, 1150]], "size": 20, "closed": true}],
+ "add": [{"points": [[40, 3000], [1380, 2990], [1380, 3268], [40, 3268]], "size": 20, "closed": true},
+         {"points": [[620, 900], [700, 1200]], "size": 60}]}
+```
+
+- `"closed": true`：`points` 是一圈外框，框里**整块**加上（`add`）或去掉（`subtract`）。用来去掉多选的大块东西（徽标、道具），或补上漏选的大块（腿、另一个人）。外框沿着东西的边走，点给够（拐角都要有点），末点不用回到首点。
+- 不写 `closed`：沿着这条线刷一笔，`size` 是笔宽（像素）。用来补一缕头发、去掉一条边。脚本会把首尾靠得太近的线拆成几段，防止被当成一圈填满。
+- `"start": "none"`：「选择主体」选得一塌糊涂时（合影里选中了背景、整张都选上），不从它开始，只用 `add` 的外框把每个人圈出来。
+- `"feather"`：选区边缘的柔化（像素），默认是长边的 0.15%。边缘看得出一圈色差时调大一点。
+4. 成品文档里，选区存成通道「人物」（选择 › 载入选区… 可以再用）；给人的调色层带着这个蒙版。脚本打印每一层作用在哪：`on the person` 只调人；`on the surroundings` 是给环境的那一层（名字以「色调 · 环境」开头，或 tone.json 里写了 `"on": "surroundings"`），蒙版是人以外的部分，**默认关着**（背景保持原色），用户想连背景一起调，在 PhotoCraft 里打开它的眼睛；`everywhere` 是 tone.json 里写了 `"on": "all"` 的层，整张都调。
+5. 汇报时说明：只调了人；选区是「选择主体」自动选的还是你修过（修了哪里）；环境那一层留着、关着。
+
 同一组照片（同一场景、同样的灯光）可以直接复用上一张的 tone.json，不用重新量。[assets/tone-cool-pink.json](assets/tone-cool-pink.json) 是验收过的一套"暖光室内 → 冷粉去黄"，没有参考图时可以拿它起步。
 
 ### 9. 汇报
@@ -300,6 +329,10 @@ L="${CLAUDE_SKILL_DIR}/scripts/pcraft_liquify.py"
 | `[WARN] the two patches differ in lightness`（调色） | 这一对主体色块一明一暗 | 换成受光相近的位置 |
 | `[WARN] the layers tint neutral grey by N`（调色） | 调色层会给整张图蒙上一层颜色 | 某一对色块框错了，先查白 / 灰那一对 |
 | `[NOTE] the surroundings and the subject share a hue`（调色） | 你选的环境色块和肤色是同一个色相，分不开，所以环境没有单独调 | 换一块颜色偏得更明显的背景（暖黄的墙、窗帘）；没有就接受，并告诉用户环境色没有单独处理 |
+| `[OK] tone layer 「…」: on the …`（`--person`） | 这一层调色作用在哪：人、环境（关着）、整张 | 汇报时照实说 |
+| `[WARN] the person's selection covers N% of the picture` | 选区几乎是空的或几乎是整张：「选择主体」没选到人 | 读 `person.jpg`，按"只给人调色"第 3 步修；乱得没法修就 `"start": "none"` 自己圈 |
+| `[Error] … the Selection Brush did not fill this outline` | 这一圈外框没闭合 | 沿边多给几个点，末点靠近首点 |
+| `[Error] --person needs PhotoCraft's Selection Brush …` | 用的 photocraft-cli 早于 0.24.2 | 去掉 `PHOTOCRAFT_CLI` / PATH 里的旧版，用脚本自己下载的那个；或者不用 `--person` |
 
 ## 须知
 

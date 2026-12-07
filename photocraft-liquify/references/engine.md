@@ -85,7 +85,14 @@ limb 的"鼓出量"按每个点自己的内法线判断正负（点在首尾连�
 3. 环境色块和主体的色相分得开（至少差 9°）时，再加一个「色调 · 环境」色相 / 饱和度调整层：范围只罩住环境的色相，起点离最近的肤色色相 4° 以外；色相偏移和饱和度是让引擎在一排色块上真算出来、逐个试出最接近目标的一组。分不开时不加这一层并说明。
 4. 最后把定下来的各层在一排色块上真跑一遍，打印"照片 → 调色后 | 参考图"；同时跑三块中性灰（暗 / 中 / 亮），打印它们被带偏了多少，超过 12 就警告。
 
-tone.json 就是一组调整层：`{"layers": [{"command": "layer.newAdjustmentLayer.curves", "name": "…", "params": {...}, "opacity": 1.0}, …]}`。可以手写任何 `layer.newAdjustmentLayer.*` 命令（参数格式见 `photocraft-cli commands --filter newAdjustmentLayer`），`apply --tone` 按顺序从下往上加。
+**只给人调色（`--person`）：** 液化（盖印层加智能滤镜）做完之后，在当前画面上做选区：`select.subject`（`sampleAllLayers`，选的是液化后的样子）或从空选区开始，再按 person.json 一笔笔用选区画笔（`select.brush`，0.24.2 起）加减：
+
+- 加（Add）的笔画首尾足够近时，PhotoCraft 会把圈里的部分整块填上。它的判断（源码 `closes()`）：首尾距离 ≤ 圈半径的一半 + 0.7 × 笔宽 − 6 像素，圈半径是包围盒宽高之和的四分之一。`"closed": true` 的外框，脚本补上首点、笔宽不够就加宽，直到满足这个条件，并检查回复里的 `filled`；开放的线如果碰巧满足，就拆成几段再刷，免得被填满。
+- 减（Subtract）从不填圈。`"closed": true` 的减，是先把当前选区存成临时通道，在空选区上把外框作为加的笔画填满、再存一个通道，载回第一个、用 `operation: subtract` 减去第二个，最后删掉两个临时通道。
+- 笔刷硬度 50：笔宽中间六成是实的，往外到 1.2 倍半径淡出。
+- 最后羽化（`select.modify.feather`），存成通道「人物」（同名就替换，重跑不会多一个）。给人的调色层在选区还在时新建，选区成为它的蒙版；环境层在载入反选后新建，并设为不可见；`"on": "all"` 的层在取消选区后新建。`person.jpg` 里的选区是在已经存好的文档副本上加一层白、载入通道、填黑导出来的，和文档里的蒙版是同一个选区。
+
+tone.json 就是一组调整层：`{"layers": [{"command": "layer.newAdjustmentLayer.curves", "name": "…", "params": {...}, "opacity": 1.0, "on": "person"}, …]}`（`on` 只在 `--person` 时起作用：`person`、`surroundings` 或 `all`；不写时名字以「色调 · 环境」开头的算环境，其余算人）。可以手写任何 `layer.newAdjustmentLayer.*` 命令（参数格式见 `photocraft-cli commands --filter newAdjustmentLayer`），`apply --tone` 按顺序从下往上加。
 
 ## 测试
 

@@ -3,12 +3,14 @@
   "Warm tungsten room -> cool pink, less yellow: the tone a client accepted for example-plan.json.",
   "Layer 1 turns the room's orange-yellows (hue 18-70 degrees; skin at 2-8 stays out) toward mauve.",
   "Layer 2 lifts blue most at skin level and takes a little red off the top.",
-  "Use it as a start for photos shot in the same kind of light; otherwise measure with the tone command."
+  "Use it as a start for photos shot in the same kind of light; otherwise measure with the tone command.",
+  "With --person: layer 1 is for the room (masked to the rest, turned off), layer 2 for the person."
  ],
  "layers": [
   {
    "command": "layer.newAdjustmentLayer.hueSaturation",
    "name": "色调 · 环境去黄",
+   "on": "surroundings",
    "params": {
     "yellows": {
      "hue": -10,
@@ -26,6 +28,7 @@
   {
    "command": "layer.newAdjustmentLayer.curves",
    "name": "色调 · 偏冷粉",
+   "on": "person",
    "params": {
     "red": [
      [

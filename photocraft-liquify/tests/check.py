@@ -1,6 +1,6 @@
 """Checks for pcraft_liquify.py. Command line only: photocraft-cli mcp has no window.
 Usage: check.py WORKDIR PHOTO [SUITE...]     suites: pin plan grid liquify captions tone guards document encoding
-                                              headless"""
+                                              headless person"""
 import hashlib
 import json
 import math
@@ -536,8 +536,91 @@ def suite_headless(work, photo):
        f"and under a GBK locale the help is read whole ({result.stdout.strip()[:40]!r} {result.stderr.strip()[-120:]!r})")
 
 
+def channels(pcraft):
+    cli = photocraft_mcp.find_cli(print, lambda message, **_: print(message))
+    info = json.loads(subprocess.run([cli, "info", pcraft], capture_output=True, encoding="utf-8", check=True).stdout)
+    return [channel.get("name") for channel in (info.get("channels") or {}).get("alpha") or []]
+
+
+def suite_person(work, photo):
+    """--person: the tone on the person only, the selection from Select Subject put right with the Selection Brush."""
+    folder = os.path.join(work, "person")
+    os.makedirs(folder)
+    mine = shutil.copy(photo, os.path.join(folder, "portrait.jpg"))
+    tone = os.path.join(os.path.dirname(TESTS), "assets", "tone-cool-pink.json")
+    image = cv2.imread(mine).astype(int)
+    height, width = image.shape[:2]
+
+    def changed(result, box):
+        x0, y0, x1, y1 = (int(v) for v in box)
+        return float(np.abs(result[y0:y1, x0:x1] - image[y0:y1, x0:x1]).mean())
+    # on the test portrait (2615 x 3269): Select Subject takes the person and the model rocket's orange tank, and
+    # leaves out the bottom of the suit
+    face, sky, tank, legs = (1000, 750, 1250, 950), (250, 50, 700, 150), (1990, 350, 2060, 700), (200, 3100, 1200, 3250)
+    text = run(folder, "apply", mine, "--tone", tone, "--person", "subject")
+    stem = os.path.join(folder, "portrait_液化")
+    result = cv2.imread(stem + ".jpg").astype(int)
+    ok("「色调 · 环境去黄」: on the surroundings" in text and "「色调 · 偏冷粉」: on the person" in text,
+       "a tone file that doesn't say: the 色调 · 环境 layer is for the surroundings, the other for the person")
+    ok(changed(result, face) > 3 and changed(result, sky) < 1.6,
+       f"the person takes the tone, the background keeps its colour (face {changed(result, face):.1f}, "
+       f"background {changed(result, sky):.1f} levels: a JPEG written again)")
+    ok(channels(stem + ".pcraft") == [L.PERSON_CHANNEL] and "person.jpg" in text,
+       f"the selection is kept as the channel 「{L.PERSON_CHANNEL}」, and person.jpg is there to read")
+    ok(changed(result, tank) > 2, f"Select Subject alone also took the rocket's orange tank ({changed(result, tank):.1f}: "
+       "the fix below is needed)")
+    cli = photocraft_mcp.find_cli(print, lambda message, **_: print(message))
+    layers = json.loads(subprocess.run([cli, "info", stem + ".pcraft"], capture_output=True, encoding="utf-8",
+                                       check=True).stdout).get("layers") or []
+    hidden = [layer for layer in layers if layer.get("name", "").startswith("色调 · 环境")]
+    ok(len(hidden) == 1 and hidden[0].get("visible") is False and hidden[0].get("hasMask"),
+       "the surroundings' layer is in the document, masked to the rest and turned off")
+    fix = write_json(os.path.join(folder, "person.json"), {
+        "start": "subject",
+        "subtract": [{"points": [[1880, 180], [2200, 180], [2200, 1150], [1880, 1150]], "size": 20, "closed": True}],
+        "add": [{"points": [[40, 3000], [1380, 2990], [1380, 3268], [40, 3268]], "size": 20, "closed": True},
+                {"points": [[300, 200], [300, 500], [450, 500], [450, 200], [330, 190]], "size": 40}]})
+    text = run(folder, "apply", mine, "--tone", tone, "--person", fix)
+    result = cv2.imread(stem + ".jpg").astype(int)
+    ok(changed(result, tank) < 1.6 and changed(result, legs) > 2,
+       f"a closed outline taken away takes the tank out whole ({changed(result, tank):.1f}); one added brings the "
+       f"suit's bottom in ({changed(result, legs):.1f})")
+    ok("(in 2 pieces, so its ends don't close it)" in text and changed(result, (340, 280, 410, 440)) < 1.6
+       and changed(result, (290, 300, 310, 480)) > 2,
+       "an open stroke whose ends meet is brushed in pieces: its line takes the tone, what it nearly encloses doesn't")
+    ok(channels(stem + ".pcraft") == [L.PERSON_CHANNEL], "run again: still one channel of that name")
+    traced = write_json(os.path.join(folder, "traced.json"), {
+        "start": "none", "add": [{"points": [[900, 600], [1400, 600], [1400, 1000], [900, 1000]], "size": 20, "closed": True}]})
+    run(folder, "apply", mine, "--tone", tone, "--person", traced, "--out", os.path.join(folder, "traced.jpg"))
+    result = cv2.imread(os.path.join(folder, "traced.jpg")).astype(int)
+    ok(changed(result, (1000, 700, 1300, 900)) > 3 and changed(result, (400, 1500, 800, 2000)) < 1.6,
+       "start none: only what the outline encloses takes the tone")
+    for spec, words in (({"start": "none"}, "needs `add` strokes"),
+                        ({"add": [{"points": [[1, 2], [99999, 3]]}]}, "outside the"),
+                        ({"add": [{"points": [[1, 2], [3, 4]], "closed": True}]}, "at least three points")):
+        bad = write_json(os.path.join(folder, "bad.json"), spec)
+        out = run(folder, "apply", mine, "--tone", tone, "--person", bad, "--out", os.path.join(folder, "bad.jpg"), expect=1)
+        ok(words in out and not os.path.exists(os.path.join(folder, "bad.jpg")), f"a person file that is wrong is refused ({words})")
+    out = run(folder, "apply", mine, "--person", "subject", "--out", os.path.join(folder, "bad.jpg"), expect=1)
+    ok("needs --tone" in out, "--person without --tone is refused")
+    old = os.path.expanduser("~/Library/Caches/photocraft-retouch/photocraft-cli-0.19.0/photocraft-cli-0.19.0-"
+                             "macos-universal/photocraft-cli")
+    if os.path.isfile(old):
+        out = run(folder, "apply", mine, "--tone", tone, "--person", "subject", "--out", os.path.join(folder, "old.jpg"),
+                  env=dict(os.environ, PHOTOCRAFT_CLI=old), expect=1)
+        ok("needs PhotoCraft's Selection Brush" in out and not os.path.exists(os.path.join(folder, "old.jpg")),
+           "an engine without the Selection Brush: refused, nothing written (not the whole picture toned instead)")
+    else:
+        print("  (no photocraft-cli 0.19.0 in the cache: the older engine is not tried)")
+    for points, size, want in (([[0, 0], [40, 0], [40, 40], [0, 40], [0, 0]], 4, True),
+                               ([[300, 200], [300, 500], [450, 500], [450, 200], [330, 190]], 40, True),
+                               ([[300, 200], [300, 500], [450, 520], [450, 210]], 40, False)):
+        ok(L.closes(points, size) == want, f"closes() as PhotoCraft's: {len(points)} points, {size} px -> {want}")
+
+
 SUITES = {"pin": suite_pin, "plan": suite_plan, "grid": suite_grid, "liquify": suite_liquify, "captions": suite_captions,
-          "tone": suite_tone, "guards": suite_guards, "document": suite_document, "encoding": suite_encoding, "headless": suite_headless}
+          "tone": suite_tone, "guards": suite_guards, "document": suite_document, "encoding": suite_encoding, "headless": suite_headless,
+          "person": suite_person}
 
 if __name__ == "__main__":
     work, photo, wanted = sys.argv[1], sys.argv[2], sys.argv[3:] or list(SUITES)
