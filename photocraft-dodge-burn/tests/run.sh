@@ -1,7 +1,7 @@
 #!/bin/bash
 # Tests for photocraft-dodge-burn, command line only (photocraft-cli mcp has no window).
 #   tests/run.sh                    every suite
-#   tests/run.sh plan paint          some suites (pin plan brush look paint lines curves guards document encoding headless)
+#   tests/run.sh plan paint          some suites (pin plan brush look paint lines curves guards document encoding headless protect)
 #   PYTHON=/path/to/python3 tests/run.sh
 # Without PYTHON, scripts/python.sh picks (or once makes) a Python with numpy and OpenCV.
 # The test photo is the NASA portrait compositor-retouch's own tests use, from their cache when it is there.

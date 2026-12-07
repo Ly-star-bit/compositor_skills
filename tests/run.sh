@@ -1525,6 +1525,10 @@ fine = (len(pc) == 4 and all("Soft Round" in line for line in pc[:3]) and "流�
         and "流量 2%" in pc[1] and "流量 3%" in pc[2] and pc[3].startswith("通用：PhotoCraft") and "按 D" in pc[3]
         and "大小 160" in pc[0] and all("Mask" not in line and "Black · Hide" not in line for line in pc))
 print("  ok: PhotoCraft's lines: Soft Round and 流量 (its Chinese names), D for white on a mask" if fine else f"  BAD: {pc}")
+fine = ("选区画笔" in pc[3] and "0.24.2 起" in pc[3] and "护住五官 · 可刷区域" in pc[3]
+        and all("选区画笔" not in line for line in rb.brush_advice(names, lambda: 480)))
+print("  ok: PhotoCraft's how: the Selection Brush (0.24.2 on) and the channel dodge & burn saves; Compositor's: neither"
+      if fine else f"  BAD: {pc[3]}")
 same = rb.brush_advice(names, lambda: 480) == rb.brush_advice(names, lambda: 480, "compositor")
 print("  ok: Compositor's by default" if same else "  BAD: the default editor")
 print("  ok: no layer to paint by hand: no lines, no face asked for" if rb.brush_advice(["原图", "🎬 调色"], lambda: 1 / 0) == []

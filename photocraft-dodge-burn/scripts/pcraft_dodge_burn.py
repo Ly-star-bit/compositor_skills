@@ -84,6 +84,13 @@ SMALL_FACE = 70.0    # eyes closer than this many pixels: too few pixels of skin
 # The two curves, as [in, out] points on the composite curve, and the brush as it was measured (method.md).
 BURN_CURVE, DODGE_CURVE = [[0, 0], [128, 96], [255, 255]], [[0, 0], [128, 160], [255, 255]]
 DAB_SIGMA = 0.235    # one dab of the soft round brush is a Gaussian this many brush sizes wide
+# The eyes, brows and lips kept out of the strokes by a selection made with PhotoCraft's Selection Brush (0.24.2 on):
+# each feature's outline as one closed stroke, which fills what it encloses, then the selection turned round and saved
+# as a channel the user can load to paint by hand. The outline's brush, as a share of an eye, gives the soft edge:
+# at hardness 50 its middle 60% is whole and it fades out over the rest, so the guard reaches about 0.04 of an eye
+# past the outline and is gone by 0.08.
+PROTECT_CHANNEL = "护住五官 · 可刷区域"
+PROTECT_EDGE, PROTECT_HARDNESS = 0.12, 50
 DABS = {"forehead": 80, "cheeks": 110, "chin": 50, "shine": 40}  # the most dabs an item gets, the strongest first
 # Modelling, at clear, in levels: where a retoucher's big soft brush adds light and shade to a face lit from the front.
 SHAPE_LEVELS = {"nose bridge": 4.0, "forehead": 3.0, "cheek": 3.0, "chin": 3.0, "nose side": -3.0, "under cheekbone": -3.0}
@@ -247,6 +254,38 @@ class Face:
         return slice(y0, min(height, int(centre[1] + reach))), slice(x0, min(width, int(centre[0] + reach)))
 
 
+def features(face):
+    """The eyes' openings, the brows and the lips as ellipses: [(name, centre, (half across, half down))], each
+    turned with the face. zones() keeps the strokes' measuring off them; the selection keeps the brush off them. The
+    lips here are the lips themselves: zones() guards a wider 0.68 x 0.36, which, kept out of the brush too, cut off
+    the smile lines' ends (folds 2.5 -> 2.8 on the test portrait; at 0.58 x 0.34 as without the selection)."""
+    eye, down = face.eye, face.down
+    wide = float(np.hypot(*(face.mouth_b - face.mouth_a)))
+    shapes = []
+    for centre in (face.eye_a, face.eye_b):
+        shapes.append(("eye", centre, (0.62 * eye, 0.30 * eye)))
+        shapes.append(("brow", centre - down * 0.55 * eye, (0.8 * eye, 0.24 * eye)))
+    shapes.append(("lips", face.mouth, (0.58 * wide, 0.34 * wide)))
+    return shapes
+
+
+def outline(centre, axes, across, count=40):
+    """An ellipse's edge as points, turned with `across`, the first point again at the end."""
+    down = np.array([-across[1], across[0]], np.float32)
+    turns = np.linspace(0, 2 * math.pi, count, endpoint=False)
+    points = [centre + across * axes[0] * math.cos(a) + down * axes[1] * math.sin(a) for a in turns]
+    return [[round(float(x), 1), round(float(y), 1)] for x, y in points + points[:1]]
+
+
+def closes(points, size):
+    """Whether PhotoCraft's Selection Brush fills what a stroke encloses (closes() in its 0.24.2 source): the gap
+    from the last point back to the first within half the loop's radius plus 0.7 tip sizes, less 6 px."""
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    radius = (max(xs) - min(xs) + max(ys) - min(ys)) / 4.0
+    gap = math.hypot(points[-1][0] - points[0][0], points[-1][1] - points[0][1])
+    return len(points) >= 3 and gap <= 0.5 * radius + 0.7 * size - 6.0
+
+
 def zones(face, shape):
     """Everything placed by the landmarks, on an image of `shape` the face's coordinates are already in."""
     eye, apart, across, down, tilt = face.eye, face.apart, face.across, face.down, face.tilt
@@ -257,15 +296,17 @@ def zones(face, shape):
     below = (xx - face.eyes[0]) * down[0] + (yy - face.eyes[1]) * down[1]      # how far down from the eyes' line
     aside = (xx - face.eyes[0]) * across[0] + (yy - face.eyes[1]) * across[1]  # how far across from the midline
     crows = np.zeros(shape, np.uint8)
-    for centre, side in ((face.eye_a, -1.0), (face.eye_b, 1.0)):
-        opening = ellipse(shape, centre, (0.62 * eye, 0.30 * eye), tilt)
+    kept = features(face)  # eye a, brow a, eye b, brow b, (the lips: drawn wider here)
+    for (centre, side), (_, _, opening_axes), (_, brow_centre, brow_axes) in zip(
+            ((face.eye_a, -1.0), (face.eye_b, 1.0)), (kept[0], kept[2]), (kept[1], kept[3])):
+        opening = ellipse(shape, centre, opening_axes, tilt)
         crescent_centre = centre + down * 0.39 * eye
         crescent = ellipse(shape, crescent_centre, (0.55 * eye, 0.28 * eye), tilt)
         zone = crescent & ~opening
         around = odd(0.7 * eye)
         ring = cv2.dilate(crescent, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (around, around))) & ~crescent & ~opening
         ring[(xx - centre[0]) * down[0] + (yy - centre[1]) * down[1] < 0.1 * eye] = 0  # only what lies below the eye
-        brow = ellipse(shape, centre - down * 0.55 * eye, (0.8 * eye, 0.24 * eye), tilt)
+        brow = ellipse(shape, brow_centre, brow_axes, tilt)
         guard |= opening | brow
         bags |= zone
         # The line under the eye bag is looked for a little lower and wider than the shade; the crow's feet beside
@@ -784,6 +825,47 @@ class Engine:
         return image.astype(np.float32) / 255.0
 
 
+def deselect(session):
+    """Select › Deselect, which the engine refuses when nothing is selected."""
+    try:
+        session.command("select.deselect", {})
+    except McpError as error:
+        if "no selection" not in str(error):
+            raise
+
+
+def protect_features(session, faces):
+    """Select everything but the eyes, brows and lips of `faces` (picture coordinates) with the Selection Brush, and
+    keep it as the channel PROTECT_CHANNEL (replacing one of that name, so a re-run doesn't add another). The strokes
+    then paint inside it. Returns the number of shapes, or None when this photocraft-cli has no Selection Brush."""
+    if not any(isinstance(row, dict) and row.get("id") == "select.brush"
+               for row in session.call("command_list", {"filter": "select.brush"}) or []):
+        return None
+    deselect(session)
+    count = 0
+    for face in faces:
+        for name, centre, axes in features(face):
+            points = outline(centre, axes, face.across)
+            size = max(2.0, PROTECT_EDGE * face.eye)
+            while not closes(points, size):  # a small loop needs a broader tip to count as closed
+                size += 1.0
+            made = session.command("select.brush", {"points": points, "size": round(size, 1),
+                                                    "hardness": PROTECT_HARDNESS, "mode": "add"})
+            if not (isinstance(made, dict) and made.get("filled")):
+                raise Fail(f"the Selection Brush did not fill a {name}'s outline ({made}): this PhotoCraft does not "
+                           "select as this skill expects. Run again with --no-protect")
+            count += 1
+    session.command("select.inverse", {})
+    inspected = session.call("doc_inspect")
+    document = inspected.get("document") or inspected if isinstance(inspected, dict) else {}
+    alpha = ((document.get("channels") or {}).get("alpha") or []) if isinstance(document, dict) else []
+    if any(isinstance(channel, dict) and channel.get("name") == PROTECT_CHANNEL for channel in alpha):
+        session.command("select.saveSelection", {"channel": PROTECT_CHANNEL, "operation": "replace"})
+    else:
+        session.command("select.saveSelection", {"name": PROTECT_CHANNEL})
+    return count
+
+
 def staged_name(path):
     """The picture's own name when the engine's automation takes it, else a plain one."""
     name = os.path.basename(path)
@@ -860,10 +942,10 @@ def observed(bgr, middle=None, weight=None):
     return cv2.cvtColor(view, cv2.COLOR_GRAY2BGR), middle
 
 
-def zones_view(bgr, measured, strokes=None):
+def zones_view(bgr, measured, strokes=None, kept=None):
     """The face with what was placed on it: the skin's areas green, under the eyes cyan, the smile lines' zone
-    orange, shine yellow, every crease found a magenta line; and the strokes when there are any (white lifts, black
-    lowers; a ring is a dab)."""
+    orange, shine yellow, every crease found a magenta line; the strokes when there are any (white lifts, black
+    lowers; a ring is a dab); and in red the eyes, brows and lips the selection kept them off, when it did."""
     view = (bgr * 255).astype(np.float32)
     tints = [(measured["territory"], (90, 220, 40)), (measured["placed"]["bags"], (255, 200, 0)),
              (measured["placed"]["folds"], (0, 140, 255)), (np.clip(measured["shine"] * 12, 0, 1), (0, 255, 255))]
@@ -883,6 +965,10 @@ def zones_view(bgr, measured, strokes=None):
             cv2.circle(view, tuple(int(v) for v in points[0]), max(2, int(stroke["size"] * DAB_SIGMA)), colour, 1, cv2.LINE_AA)
         else:
             cv2.polylines(view, [points.reshape(-1, 1, 2)], False, colour, thick + 1, cv2.LINE_AA)
+    for face in kept or ():
+        for _, centre, axes in features(face):
+            shape = np.round(np.array(outline(centre, axes, face.across))).astype(np.int32)
+            cv2.polylines(view, [shape.reshape(-1, 1, 2)], True, (0, 0, 255), thick + 1, cv2.LINE_AA)
     return view
 
 
@@ -1060,6 +1146,14 @@ def command_apply(args):
         plain = engine.shot()
         if float(np.abs(plain - picture).max()) > 2.5 / 255.0:
             raise Fail("the new layers alone changed the picture: this PhotoCraft does not make them as this skill expects")
+        protected = None if args.no_protect else protect_features(session, [face for face, *_ in plans])
+        if protected:
+            say(f"[OK] the eyes, brows and lips ({protected} shapes) kept out of the strokes by a Selection Brush "
+                f"selection, saved as the channel 「{PROTECT_CHANNEL}」: in PhotoCraft 选择 › 载入选区… loads it, to "
+                "paint on by hand without touching them")
+        elif not args.no_protect:
+            warn("this photocraft-cli has no Selection Brush (select.brush, 0.24.2 on): the strokes are not kept off "
+                 "the eyes, brows and lips by a selection, only by where they are placed")
         count = 0
         for sign in (-1, 1):
             steps = []
@@ -1079,6 +1173,8 @@ def command_apply(args):
             for begin in range(0, len(steps), 60):
                 session.call("command_batch", {"steps": steps[begin:begin + 60]})
             count += len(steps)
+        if protected:
+            deselect(session)
         after = engine.shot()
         os.makedirs(checks, exist_ok=True)
         for name in os.listdir(checks):
@@ -1119,6 +1215,12 @@ def command_apply(args):
                         f"landed {np.median(got):.1f}")
             say(f"     over the face: lifts up to {255 * max(0.0, float(landed.max())):.0f} levels, lowers up to "
                 f"{255 * max(0.0, float(-landed.min())):.0f}")
+            inside = np.zeros(landed.shape, bool)  # the features, less a rim the selection's soft edge reaches into
+            for _, centre, axes in features(local):
+                inside |= ellipse(landed.shape, centre, (0.85 * axes[0], 0.85 * axes[1]), local.tilt) > 0
+            row["features_moved"] = round(255 * float(np.abs(landed[inside]).max()), 1) if inside.any() else 0.0
+            say(f"     inside the eyes, brows and lips: moved at most {row['features_moved']:.1f} levels"
+                + (" (kept out by the selection)" if protected else " (no selection kept the brush off them)"))
             if 255 * float(np.abs(landed).max()) > 1.6 * 255 * CAP:
                 warn(f"{who}a place moved by {255 * float(np.abs(landed).max()):.0f} levels, more than the {255 * CAP:.0f} "
                      f"a stroke may: strokes crossed there. Find it in light_map{tag}.jpg and look at it in the close-ups; "
@@ -1130,8 +1232,10 @@ def command_apply(args):
             seen_after = observed(after_crop, middle)[0]
             pictures.append(pair(os.path.join(checks, f"light_bw{tag}.jpg"), seen, seen_after, ("check view, before", "check view, after")))
             map_view = cv2.cvtColor(np.clip(128.0 + landed * 255.0 * 4.0, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
-            pictures.append(pair(os.path.join(checks, f"light_map{tag}.jpg"), map_view, zones_view(before_crop, measured, strokes),
-                                 ("painted, x4: light = lifted, dark = lowered", "zones; strokes: white lift, black lower")))
+            pictures.append(pair(os.path.join(checks, f"light_map{tag}.jpg"), map_view,
+                                 zones_view(before_crop, measured, strokes, [local] if protected else None),
+                                 ("painted, x4: light = lifted, dark = lowered",
+                                  "zones; strokes: white lift, black lower" + ("; red: kept out" if protected else ""))))
             for name, part in close_ups(local, before_crop.shape[:2]).items():
                 if float(np.abs(landed[part]).max()) * 255 < 1.5:
                     continue  # nothing was painted there
@@ -1149,7 +1253,8 @@ def command_apply(args):
         session.call("doc_close")
         place(staged_jpg, out)
         place(staged_pcraft, pcraft)
-        record = {"photo": photo_path, "on": args.on, "needs": args.needs or "auto", "faces": report,
+        record = {"photo": photo_path, "on": args.on, "needs": args.needs or "auto", "protected": bool(protected),
+                  "faces": report,
                   "written": {"jpg": stamp(out), "pcraft": stamp(pcraft)}}
         with open(sidecar, "w", encoding="utf-8") as handle:
             json.dump(record, handle, ensure_ascii=False, indent=1)
@@ -1181,6 +1286,9 @@ def parse_args(argv):
                              help="gray (default): a 50%% gray Soft Light layer; curves: the masks of two Curves layers")
             sub.add_argument("--quality", type=int, default=97, help="JPEG quality (default 97)")
             sub.add_argument("--force", action="store_true", help="replace a result that was changed since it was written")
+            sub.add_argument("--no-protect", action="store_true",
+                             help="don't keep the strokes off the eyes, brows and lips with a Selection Brush selection "
+                                  "(when the red outlines in light_map.jpg sit on skin that needs the light)")
     return parser.parse_args(argv)
 
 

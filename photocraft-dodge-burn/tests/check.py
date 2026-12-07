@@ -1,6 +1,6 @@
 """Checks for pcraft_dodge_burn.py. Command line only: photocraft-cli mcp has no window.
 Usage: check.py WORKDIR PHOTO [SUITE...]     suites: pin plan brush look paint lines curves guards document encoding
-                                              headless"""
+                                              headless protect"""
 import hashlib
 import json
 import math
@@ -566,9 +566,61 @@ def suite_headless(work, photo):
        f"and under a GBK locale the help is read whole ({result.stdout.strip()[:40]!r} {result.stderr.strip()[-120:]!r})")
 
 
+def channels(pcraft):
+    cli = photocraft_mcp.find_cli(print, lambda message, **_: print(message))
+    info = json.loads(subprocess.run([cli, "info", pcraft], capture_output=True, encoding="utf-8", check=True).stdout)
+    return [channel.get("name") for channel in (info.get("channels") or {}).get("alpha") or []]
+
+
+def moved_inside(text):
+    found = re.search(r"inside the eyes, brows and lips: moved at most ([0-9.]+) levels", text)
+    return float(found.group(1)) if found else None
+
+
+def suite_protect(work, photo):
+    """The eyes, brows and lips kept out of the strokes by a Selection Brush selection, saved as a channel."""
+    folder = os.path.join(work, "protect")
+    os.makedirs(folder)
+    mine = shutil.copy(photo, os.path.join(folder, "portrait.jpg"))
+    text = run(folder, "apply", mine, "--needs", "all=clear")
+    stem = os.path.join(folder, "portrait_光影")
+    inside = moved_inside(text)
+    ok(f"「{D.PROTECT_CHANNEL}」" in text and inside is not None and inside <= 0.5,
+       f"the features are kept out: inside the eyes, brows and lips nothing moved ({inside} levels)")
+    ok(channels(stem + ".pcraft") == [D.PROTECT_CHANNEL] and json.load(open(stem + ".light.json", encoding="utf-8"))["protected"],
+       f"…and the selection is in the document as the channel 「{D.PROTECT_CHANNEL}」, for painting on by hand")
+    plain = run(folder, "apply", mine, "--needs", "all=clear", "--no-protect", "--out", os.path.join(folder, "plain.jpg"))
+    loose = moved_inside(plain)
+    ok(loose is not None and loose > 3 and channels(os.path.join(folder, "plain.pcraft")) == [],
+       f"with --no-protect the soft brush reaches into them ({loose} levels), and no channel is saved")
+    kept, free = table(text), table(plain)
+    worst = max(kept[item][1] - free[item][1] for item in kept if kept[item][1] is not None and free[item][1] is not None)
+    ok(worst <= 0.6, f"…which costs the items little: none is left more than {worst:.1f} levels short")
+    again = run(folder, "apply", stem + ".pcraft", "--needs", "all=none,circles=some", "--out", os.path.join(folder, "again.jpg"))
+    ok("[SUCCESS]" in again and channels(os.path.join(folder, "again.pcraft")) == [D.PROTECT_CHANNEL],
+       "a document that has the channel, painted again: still one channel of that name, made anew")
+    view = read(os.path.join(stem + ".checks", "light_map.jpg"))
+    red = (view[..., 2] > 200) & (view[..., 1] < 60) & (view[..., 0] < 60)
+    ok(int(red.sum()) > 200, "light_map.jpg draws what was kept out in red")
+    for points, size, want in (([[0, 0], [40, 0], [40, 40], [0, 40], [0, 0]], 4, True),
+                               ([[0, 0], [8, 0], [8, 8], [0, 8], [0, 0]], 2, False),
+                               ([[0, 0], [100, 0], [100, 100], [0, 100]], 10, False)):
+        ok(D.closes(points, size) == want, f"closes() as PhotoCraft's: {len(points)} points, {size} px -> {want}")
+    old = os.path.expanduser("~/Library/Caches/photocraft-retouch/photocraft-cli-0.19.0/photocraft-cli-0.19.0-"
+                             "macos-universal/photocraft-cli")
+    if os.path.isfile(old):  # an engine from before the Selection Brush, as PHOTOCRAFT_CLI or PATH can still give
+        older = run(folder, "apply", mine, "--needs", "all=clear", "--out", os.path.join(folder, "older.jpg"),
+                    env=dict(os.environ, PHOTOCRAFT_CLI=old))
+        ok("[SUCCESS]" in older and "has no Selection Brush" in older,
+           "an engine without the Selection Brush paints as before and says the features were not kept out")
+    else:
+        print("  (no photocraft-cli 0.19.0 in the cache: the older engine is not tried)")
+
+
 SUITES = {"pin": suite_pin, "plan": suite_plan, "brush": suite_brush, "look": suite_look, "paint": suite_paint,
           "lines": suite_lines, "curves": suite_curves, "guards": suite_guards, "document": suite_document,
-          "encoding": suite_encoding, "headless": suite_headless}
+          "encoding": suite_encoding, "headless": suite_headless,
+          "protect": suite_protect}
 
 if __name__ == "__main__":
     work, photo, wanted = sys.argv[1], sys.argv[2], sys.argv[3:] or list(SUITES)

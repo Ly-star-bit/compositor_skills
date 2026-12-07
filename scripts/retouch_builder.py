@@ -5834,6 +5834,10 @@ def brush_advice(names, face_width, editor="compositor"):
         if masks:
             how.append("在图层面板点这一层的蒙版缩略图选中蒙版，再按 D：选中蒙版时 D 就是白色前景")
         how.append("数字键改不透明度（0 = 100%），⇧ 加数字改流量（先 0 再 5 = 5%），[ ] 改大小，⇧[ ⇧] 改硬度")
+        how.append("PhotoCraft 0.24.2 起，刷之前可以先用选区画笔圈出能刷的地方，五官就刷不到：工具栏套索那一格的第一个"
+                   "（按 L，中文界面里也叫 Selection Brush），选项栏选「添加」圈住要刷的皮肤，按住 ⌥（或选「减去」）把眼睛、"
+                   "眉毛、嘴唇减掉，硬度 50% 左右边缘自然；之后画笔只落在选区里，刷完 ⌘D 取消选区。AI 光影刷过的文档里已经"
+                   "存着「护住五官 · 可刷区域」：选择 › 载入选区… 选它就行")
         how.append("英文界面里这几项叫 Size、Hardness、Opacity、Flow、Spacing；PhotoCraft 会记住上次用的画笔，重开也在")
     else:
         how = ["Compositor 没有流量：Opacity 是一笔的上限，同一笔来回刷不变深，松开再刷才叠加"]
