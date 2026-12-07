@@ -497,7 +497,8 @@ class Converter:
             name = record["name"]
         elif kind in LUT_KINDS or kind == "Black & White":
             command = "layer.newAdjustmentLayer.colorLookup"
-            params = {"data": cube_text(self.RB, settings), "interpolation": "trilinear"}
+            # Dither off, as it was by default up to 0.23: 0.24 turned it on, a level of noise over the whole layer.
+            params = {"data": cube_text(self.RB, settings), "interpolation": "trilinear", "dither": False}
             name = f"{record['name']} · 3D LUT"
         else:
             raise Fail(f"{kind} adjustment layers ('{record['name']}') have no PhotoCraft mapping in this skill")

@@ -121,18 +121,31 @@ def download_cli(say):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def headless(cli):
+    """`--headless` where the release has it (0.24.1 on). Without it, plain `mcp` drives the open PhotoCraft window when
+    the person lets agents use PhotoCraft, and starts PhotoCraft when it is closed. Older releases are always headless
+    and refuse the flag, so it is passed only where `mcp --help` lists it."""
+    try:
+        # Bytes: the help has non-ASCII text ("›"), which the system's encoding (GBK on a Chinese Windows) can't decode.
+        text = subprocess.run([cli, "mcp", "--help"], capture_output=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return ["--headless"] if b"--headless" in text else []
+
+
 class Mcp:
     """One `photocraft-cli mcp` session on stdio. `root` is the only folder the engine may read or write."""
 
     def __init__(self, cli, root, timeout=600):
-        # PHOTOCRAFT_CONTROL_* would make this a bridge to a running PhotoCraft: this skill never touches the app.
+        # PHOTOCRAFT_CONTROL_* would make this a bridge to a running PhotoCraft, and from 0.24.1 plain `mcp` may work in
+        # the open window (see headless): this skill never touches the app.
         environment = {k: v for k, v in os.environ.items() if not k.startswith("PHOTOCRAFT_CONTROL")}
         self.timeout = timeout
         self.log = tempfile.TemporaryFile()
         # The engine speaks UTF-8 whatever the system's own encoding is. Left to the system's (GBK on a Chinese
         # Windows), the first reply with a layer or file name outside ASCII cannot be decoded.
         self.process = subprocess.Popen(
-            [cli, "mcp", "--automation-read-root", root, "--automation-write-root", root],
+            [cli, "mcp", *headless(cli), "--automation-read-root", root, "--automation-write-root", root],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, encoding="utf-8", errors="replace",
             env=environment)
         self.replies = queue.Queue()

@@ -92,5 +92,6 @@
 | `guards` | 不覆盖原图、别人的文件、用户改过的成品 |
 | `document` | 分层文档作为输入：原文档不动，图层保留在下面 |
 | `encoding` | 中文路径、GBK 环境 |
+| `headless` | 引擎的 `mcp --help` 列出 `--headless` 时（0.24.1 起）带上它启动，没列出时不带；那段帮助含「›」，GBK 环境下也读得对 |
 
 测试照片是 compositor-retouch 的测试用的那张 NASA 标准照。

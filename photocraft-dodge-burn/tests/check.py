@@ -1,5 +1,6 @@
 """Checks for pcraft_dodge_burn.py. Command line only: photocraft-cli mcp has no window.
-Usage: check.py WORKDIR PHOTO [SUITE...]     suites: pin plan brush look paint lines curves guards document encoding"""
+Usage: check.py WORKDIR PHOTO [SUITE...]     suites: pin plan brush look paint lines curves guards document encoding
+                                              headless"""
 import hashlib
 import json
 import math
@@ -60,7 +61,7 @@ def change(result, original):
 
 
 def layer_names(pcraft):
-    cli = photocraft_mcp.find_cli(print, print)
+    cli = photocraft_mcp.find_cli(print, lambda message, **_: print(message))
     info = json.loads(subprocess.run([cli, "info", pcraft], capture_output=True, encoding="utf-8", check=True).stdout)
     return [(layer.get("name"), layer.get("kind")) for layer in info.get("layers", [])]
 
@@ -400,7 +401,9 @@ def suite_lines(work, photo):
     for item in ("frown", "crows", "troughs", "folds"):
         ok(found[item][1] is not None and 0.2 * found[item][0] < found[item][1] < 0.88 * found[item][0],
            f"{item}: lightened along the line, which is still there ({found[item][0]} -> {found[item][1]})")
-    ok("[WARN]" not in text, "and no place was painted twice over")
+    # (the note that a photocraft-cli other than the pinned one is in use is not about the strokes)
+    ok(not [line for line in text.splitlines() if "[WARN]" in line and "this skill is tested with" not in line],
+       "and no place was painted twice over")
     original, result = read(mine).astype(int), read(os.path.join(folder, "lined_光影.jpg")).astype(int)
     lifted = change(result, original)
     ok(lifted.max() > 1.5 and lifted.min() > -2.5, "only lifting strokes were painted")
@@ -522,9 +525,50 @@ def suite_encoding(work, photo):
        f"and the layer names arrive whole ({[name[:14] for name, _ in names]})")
 
 
+def suite_headless(work, photo):
+    """From 0.24.1, plain `photocraft-cli mcp` drives the open PhotoCraft window when the person lets agents use it, and
+    starts PhotoCraft when it is closed; --headless keeps it the engine alone. Older releases refuse the flag, so it is
+    passed where `mcp --help` lists it. Stood in for by a photocraft-cli that writes down how it was started, its help
+    with a "›" as 0.24's has, read once more under a GBK locale where the system has one."""
+    if os.name == "nt":
+        print("  (the stand-in photocraft-cli is a script with a #! line, which Windows can't start: not run)")
+        return
+    fakes = {}
+    for listed in (True, False):
+        fake = os.path.join(work, f"photocraft-cli-{'new' if listed else 'old'}")
+        started = fake + ".argv"
+        shown = "Run the MCP server (ArtCraft Launcher \u203a Settings \u203a AI agents)\n" + ("  --headless\n" if listed else "")
+        with open(fake, "w", encoding="utf-8") as f:
+            f.write(f"#!{sys.executable}\nimport json, sys\nif sys.argv[1:] == ['mcp', '--help']:\n"
+                    f"    sys.stdout.buffer.write({shown.encode('utf-8')!r})\n    sys.exit(0)\n"
+                    f"open({started!r}, 'w').write(json.dumps(sys.argv[1:]))\n")
+        os.chmod(fake, 0o755)
+        fakes[listed] = fake
+        try:
+            photocraft_mcp.Mcp(fake, work, timeout=30).close()
+        except photocraft_mcp.McpError:
+            pass  # it answers nothing
+        argv = json.load(open(started, encoding="utf-8")) if os.path.isfile(started) else []
+        ok(argv[:1] == ["mcp"] and ("--headless" in argv) == listed,
+           f"mcp is started {'with' if listed else 'without'} --headless where the help "
+           f"{'lists' if listed else 'lacks'} it ({' '.join(argv[:2]) or 'not started'})")
+    locales = subprocess.run(["locale", "-a"], capture_output=True, encoding="utf-8", errors="replace").stdout.split()
+    if "zh_CN.GBK" not in locales:
+        print("  (no zh_CN.GBK locale on this system: the GBK reading is not run)")
+        return
+    env = dict(os.environ, LC_ALL="zh_CN.GBK", LANG="zh_CN.GBK")
+    env.pop("PYTHONUTF8", None)
+    env.pop("PYTHONIOENCODING", None)
+    probe = (f"import sys; sys.path.insert(0, {SCRIPTS!r}); import photocraft_mcp; "
+             f"print(photocraft_mcp.headless({fakes[True]!r}))")
+    result = subprocess.run([sys.executable, "-c", probe], capture_output=True, env=env, timeout=120)
+    ok(result.stdout.strip() == b"['--headless']",
+       f"and under a GBK locale the help is read whole ({result.stdout.strip()[:40]!r} {result.stderr.strip()[-120:]!r})")
+
+
 SUITES = {"pin": suite_pin, "plan": suite_plan, "brush": suite_brush, "look": suite_look, "paint": suite_paint,
           "lines": suite_lines, "curves": suite_curves, "guards": suite_guards, "document": suite_document,
-          "encoding": suite_encoding}
+          "encoding": suite_encoding, "headless": suite_headless}
 
 if __name__ == "__main__":
     work, photo, wanted = sys.argv[1], sys.argv[2], sys.argv[3:] or list(SUITES)

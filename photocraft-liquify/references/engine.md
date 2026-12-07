@@ -4,7 +4,7 @@
 
 ## 怎么和 PhotoCraft 说话
 
-- `scripts/photocraft_mcp.py` 启动 `photocraft-cli mcp --automation-read-root <临时文件夹> --automation-write-root <临时文件夹>`，按 MCP 协议在标准输入输出上收发 JSON-RPC（`initialize` → `tools/call`）。只有引擎，没有窗口。
+- `scripts/photocraft_mcp.py` 启动 `photocraft-cli mcp --automation-read-root <临时文件夹> --automation-write-root <临时文件夹>`，按 MCP 协议在标准输入输出上收发 JSON-RPC（`initialize` → `tools/call`）。只有引擎，没有窗口。0.24.1 起不加 `--headless` 的 `mcp` 会在用户允许 AI agents 时直接操作打开着的 PhotoCraft 窗口、没开时还会把它启动起来，所以引擎的 `mcp --help` 里有 `--headless` 就加上（更早的版本本来就只有引擎，也不认这个参数）。
 - 用到的 MCP 工具：`doc_open`、`doc_inspect`、`command_run`、`doc_save`、`doc_close`。引擎命令经 `command_run` 调用：`layer.selectTop`、`layer.stampVisible`、`layer.smartObjects.convertToSmartObject`、`filter.liquify`、`layer.setProps`、`layer.newAdjustmentLayer.*`、`image.adjustments.*`。
 - 成品文档的搭法：打开照片（或分层文档的副本）→ 选中最上面一层 → `layer.stampVisible` 把可见画面盖印成新的一层 → 转成智能对象 → `filter.liquify` 作为它的智能滤镜 → 上面加色调调整层。下面的图层一概不动。照片只有一层时，盖印出来的就是它的副本（相当于 Ctrl+J）。输入是 `.pcraft` / `.psd` 时，网格图、量色、检查图用的都是引擎渲染出的可见画面（`doc_open` 后 `doc_save` 成 PNG）。
 - 引擎只能读写那个临时文件夹：照片先复制进去，成品做好再移到照片旁边。出错时照片旁边什么都不会变。

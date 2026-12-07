@@ -82,7 +82,7 @@ class Pc:
 
     def __init__(self, work):
         self.work = work
-        self.s = Serve(find_cli(print, print), work)
+        self.s = Serve(find_cli(print, lambda message, **_: print(message)), work)
 
     def open(self, pcraft):
         self.s.call("doc.open", {"path": pcraft})
@@ -531,7 +531,7 @@ class FakeApp:
 
     def __init__(self, work, idle=None):
         self.work, self.idle = work, idle
-        self.serve, self.lock = Serve(find_cli(print, print), work), threading.Lock()
+        self.serve, self.lock = Serve(find_cli(print, lambda message, **_: print(message)), work), threading.Lock()
         self.token, self.calls = secrets.token_hex(32), []
         self.refuse, self.before, self.hooks, self.drop, self.connections = set(), {}, {}, set(), 0
         self.listener = socket.create_server(("127.0.0.1", 0))
