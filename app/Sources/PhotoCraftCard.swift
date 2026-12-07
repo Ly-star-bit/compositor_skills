@@ -37,7 +37,7 @@ struct PhotoCraftCard: View {
                 }
                 .font(.system(size: 10.5)).foregroundStyle(.secondary)
                 .help(ready ? "photocraft-cli（PhotoCraft 的命令行引擎）已在这台 Mac 上，修图全程没有窗口"
-                            : "第一次修 PhotoCraft 文档时，自动下载 photocraft-cli \(PhotoCraftApp.cliVersion)（约 107 MB），按 SHA-256 和 Apple 公证校验后缓存")
+                            : "第一次修 PhotoCraft 文档时，自动下载 photocraft-cli \(PhotoCraftApp.cliVersion)（约 139 MB），按 SHA-256 和 Apple 公证校验后缓存")
             }
             note("doc.badge.plus", "照片新建 .pcraft 文档", "放在照片旁边；拖入已有的 .pcraft 会追加图层，同样的模块不会加两遍")
             if linked {

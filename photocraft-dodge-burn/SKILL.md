@@ -52,7 +52,7 @@ D="${CLAUDE_SKILL_DIR}/scripts/pcraft_dodge_burn.py"
 
 - `python.sh` 打印一个可用的 Python 路径：电脑上的 `python3` 已经有 numpy 和 OpenCV 就用它，否则在缓存文件夹里建一个私有环境（和 photocraft-liquify 共用，约 150 MB，需要联网一次）。Windows 上没有 bash 时手动装：`python -m pip install "opencv-python-headless<5" numpy`，然后 `PY=python`。
 - 脚本的输出一律是 UTF-8，不随系统编码走（中文 Windows 的 GBK 也一样）。
-- PhotoCraft 命令行工具 `photocraft-cli`：按 `PHOTOCRAFT_CLI` 环境变量、`PATH`、缓存的顺序找；macOS 上都没有时第一次运行会自动下载 0.19.0（约 107 MB，按 SHA-256 和 Apple 公证校验）。别的系统要先自己装好并放进 `PATH`，脚本会说明去哪里下载。
+- PhotoCraft 命令行工具 `photocraft-cli`：按 `PHOTOCRAFT_CLI` 环境变量、`PATH`、缓存的顺序找；macOS 上都没有时第一次运行会自动下载 0.24.2（约 139 MB，按 SHA-256 和 Apple 公证校验）。别的系统要先自己装好并放进 `PATH`，脚本会说明去哪里下载。
 - 每次新开终端都要重新设 `PY` 和 `D` 这两个变量。
 
 ## 流程

@@ -12,10 +12,10 @@ import threading
 import urllib.request
 
 # The command grammar still moves between releases, so the skill runs the release it was written and tested against.
-VERSION = "0.19.0"
+VERSION = "0.24.2"
 ZIP_NAME = f"photocraft-cli-{VERSION}-macos-universal.zip"
 ZIP_URL = f"https://github.com/storytold/photocraft/releases/download/v{VERSION}/{ZIP_NAME}"
-ZIP_SHA256 = "69f321313156728d4a372579dac9b443bc2f9494d3824d3186f536c98aa4388c"
+ZIP_SHA256 = "4fef8d7f704838a402cf236b46eacf860bcf2274c68dc71d9c6b5691cad6954f"
 CACHE_FOLDER = os.path.expanduser("~/Library/Caches/photocraft-retouch")
 CACHED_CLI = os.path.join(CACHE_FOLDER, f"photocraft-cli-{VERSION}", f"photocraft-cli-{VERSION}-macos-universal",
                           "photocraft-cli")
@@ -53,7 +53,7 @@ def find_cli(say, warn):
 
 def download_cli(say, warn):
     os.makedirs(CACHE_FOLDER, exist_ok=True)
-    say(f"[STEP] downloading {ZIP_NAME} (about 107 MB) from the PhotoCraft GitHub release, once")
+    say(f"[STEP] downloading {ZIP_NAME} (about 139 MB) from the PhotoCraft GitHub release, once")
     work = tempfile.mkdtemp(prefix="download-", dir=CACHE_FOLDER)
     try:
         archive = os.path.join(work, ZIP_NAME)

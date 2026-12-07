@@ -6,7 +6,7 @@
 
 双击 skill 文件夹里的 `Compositor 工具.dmg`，会出现安装窗口：把左边的「Compositor 工具」拖到右边的「应用程序」就装好了。也可以不装，直接在窗口里双击运行。
 
-- **PhotoCraft 标签页**：工具栏中间切到「PhotoCraft」，照片会做成 PhotoCraft 的 `.pcraft` 文档（同样的预设、模块、肤质、调色和辉光，右边的设置两个标签页共用），拖入已有的 `.pcraft` 会追加图层。图层由同一个 `retouch_builder.py` 计算，再由 PhotoCraft 的命令行引擎 `photocraft-cli serve` 搭进文档，全程没有窗口；第一次用时脚本自动下载这个引擎（0.19.0，约 107 MB，按 SHA-256 和 Apple 公证校验后缓存在 `~/Library/Caches/photocraft-retouch/`），侧栏的 PhotoCraft 卡片显示它是否已就绪。
+- **PhotoCraft 标签页**：工具栏中间切到「PhotoCraft」，照片会做成 PhotoCraft 的 `.pcraft` 文档（同样的预设、模块、肤质、调色和辉光，右边的设置两个标签页共用），拖入已有的 `.pcraft` 会追加图层。图层由同一个 `retouch_builder.py` 计算，再由 PhotoCraft 的命令行引擎 `photocraft-cli serve` 搭进文档，全程没有窗口；第一次用时脚本自动下载这个引擎（0.24.2，约 139 MB，按 SHA-256 和 Apple 公证校验后缓存在 `~/Library/Caches/photocraft-retouch/`），侧栏的 PhotoCraft 卡片显示它是否已就绪。
   - 每个标签页有自己的队列：照片按加入时所在的标签页处理，`.comp` 总是 Compositor 的，`.pcraft` 总是 PhotoCraft 的；拖入的全是另一个编辑器的文档时，窗口自动切到那个标签页。「开始精修」按顺序处理两边的全部队列。
   - PhotoCraft 不监视文件，不会像 Compositor 那样自动载入：追加或重算前先在 PhotoCraft 里 ⌘S，做完在 PhotoCraft 里按 F12（文件 › 恢复）载入。运行期间文档被 PhotoCraft 保存过时，脚本不写入，app 自动再跑一次。
   - **重算自动层**：在 PhotoCraft 里手修过下面的图层后（先 ⌘S），点卡片上文档旁的「重算」或预览上方的「重算自动层」：磨皮按现在的画面重算，骨相、眼神光、梦幻柔焦（在 PhotoCraft 里是"盖印的智能对象 + 智能滤镜"）重新盖印，不加新图层。

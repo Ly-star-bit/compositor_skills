@@ -1,6 +1,6 @@
 # 每个数字是怎么来的
 
-[SKILL.md](../SKILL.md) 和 [regions.md](regions.md) 的展开版：脚本怎么从 PhotoCraft 给的五个点画出区域、量什么、线怎么找、每一笔怎么定，以及这些数字是在哪里量出来的。数字都是在 photocraft-cli 0.19.0 上量的；`tests/run.sh brush` 每次都把画笔重新量一遍。
+[SKILL.md](../SKILL.md) 和 [regions.md](regions.md) 的展开版：脚本怎么从 PhotoCraft 给的五个点画出区域、量什么、线怎么找、每一笔怎么定，以及这些数字是在哪里量出来的。数字都是在 photocraft-cli 0.19.0 上量的，换到 0.24.2 时重新量过，一样；`tests/run.sh brush` 每次都把画笔重新量一遍。
 
 ## 通过 MCP 用到的命令
 

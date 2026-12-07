@@ -191,7 +191,7 @@ enum Arguments {
     /// A --progress line ("2/5 heal", "render", "checks") as what to show and how far along the photo is: the
     /// modules take most of the time, the render and the check images the rest.
     static func step(_ text: String) -> (title: String, fraction: Double)? {
-        if text.hasPrefix("downloading photocraft-cli") { return ("首次下载 PhotoCraft 引擎（约 107 MB）", 0.02) }
+        if text.hasPrefix("downloading photocraft-cli") { return ("首次下载 PhotoCraft 引擎（约 139 MB）", 0.02) }
         switch text {
         case "render": return ("渲染预览", 0.86)
         case "checks": return ("生成检查图", 0.94)

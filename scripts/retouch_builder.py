@@ -5740,8 +5740,9 @@ def parse_args(argv):
 # lays down, building up within a stroke (c <- c + flow x tip x (1 - c)); Opacity scales the whole stroke. How fast
 # Flow builds depends on the dabs' spacing: the default brush has 10%, the Soft Round preset 25%. PHOTOCRAFT_PASS is
 # what one straight pass of Soft Round (size 200) leaves on its middle line, by Flow in percent, measured with
-# photocraft-cli 0.19.0 (Opacity 100%; 6 passes at Flow 5% leave 51%, at Opacity 30% a third of that). PhotoCraft
-# keeps the last brush across launches; with a mask targeted, D makes the foreground white; ⇧ digits set Flow.
+# photocraft-cli 0.19.0, and again on 0.24.2, the same (Opacity 100%; 6 passes at Flow 5% leave 51%, at Opacity 30% a
+# third of that). PhotoCraft keeps the last brush across launches; with a mask targeted, D makes the foreground white;
+# ⇧ digits set Flow.
 BRUSH_TIP_BLACK = "黑蒙版涂白"  # in the name of every layer made with a black mask for the user to paint in
 BRUSH_SMOOTHING_OPACITY = 0.3  # the deep smoothing layer: each stroke a third of the way, the brush setting the depth
 BRUSH_MACRO, BRUSH_MICRO = (4, 0.10), (30, 0.05)  # dodge & burn: (face width / n, opacity) for shaping and for patches

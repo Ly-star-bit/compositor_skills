@@ -42,4 +42,4 @@
 - `doc.render` 最多 2048 像素边长，全尺寸画面用 `doc.save` 存 PNG。
 - 颜色查找的 `file` 参数在后台模式下被拒（按路径读文件的命令都被禁用），LUT 用 `data` 参数直接传文本（33³ 约 740 KB）。
 - 追加模块时，先把插入位置以上的图层和观察组都隐藏、导出插入位置以下的画面，交给 retouch_builder 用 `--init` 算新图层，再搭进文档、移到位置。
-- PhotoCraft 命令行工具固定用 0.19.0（`photocraft.py` 里的 `VERSION` 和 SHA-256）：命令参数在版本之间还在变。换版本要改这两项并重跑 `tests/run.sh`。
+- PhotoCraft 命令行工具固定用 0.24.2（`photocraft.py` 里的 `VERSION` 和 SHA-256）：命令参数在版本之间还在变。换版本要改这两项并重跑 `tests/run.sh`。

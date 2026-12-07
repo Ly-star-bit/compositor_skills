@@ -230,7 +230,7 @@ enum Compositor {
 /// and it is only ever opened or started on the user's click.
 enum PhotoCraftApp {
     static let bundleIdentifier = "ai.storyteller.photocraft"
-    static let cliVersion = "0.19.0"  // photocraft-retouch/scripts/photocraft.py VERSION
+    static let cliVersion = "0.24.2"  // photocraft-retouch/scripts/photocraft.py VERSION
 
     // MARK: the link: PhotoCraft started with its control port, so pcraft_retouch.py saves a document open there
     // before adding to it and loads it again after (photocraft.py AppLink; it reads linkFile)

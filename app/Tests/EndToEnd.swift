@@ -203,7 +203,7 @@ enum EndToEnd {
 
         // ---- PhotoCraft: a photo made into a .pcraft document, a look added to it, then 重算 ----
         // Needs PhotoCraft's engine: there already (PHOTOCRAFT_CLI, PATH, the skill's cache), or PHOTOCRAFT_E2E=1 to let
-        // the script download it (about 107 MB).
+        // the script download it (about 139 MB).
         if PhotoCraftApp.cli != nil || ProcessInfo.processInfo.environment["PHOTOCRAFT_E2E"] == "1" {
             print("== PhotoCraft")
             let craft = Studio(environment: environment)

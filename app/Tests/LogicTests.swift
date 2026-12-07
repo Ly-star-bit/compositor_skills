@@ -614,9 +614,9 @@ enum LogicTests {
         expect(Arguments.step("1/2 builder")?.title, "计算图层", "a new document: the layers first")
         expect(Arguments.step("2/2 photocraft").map { ($0.title, $0.fraction) }.map { "\($0.0) \($0.1)" }, "搭建 PhotoCraft 文档 0.41",
                "then the document")
-        expect(Arguments.step("downloading photocraft-cli-0.19.0-macos-universal.zip (about 107 MB) from the PhotoCraft GitHub release, once")?
+        expect(Arguments.step("downloading photocraft-cli-0.24.2-macos-universal.zip (about 139 MB) from the PhotoCraft GitHub release, once")?
                .title.contains("PhotoCraft 引擎") == true, true, "the engine's first download is shown")
-        expect(Arguments.notice("photocraft-cli 0.19.0 cached at /x (accepted)"), "PhotoCraft 引擎已下载并校验", "…and its end")
+        expect(Arguments.notice("photocraft-cli 0.24.2 cached at /x (accepted)"), "PhotoCraft 引擎已下载并校验", "…and its end")
         expect(Arguments.failure("/a/Anna.pcraft was saved (in PhotoCraft?) while this ran: nothing written. Run it again", status: 1)
                .contains("PhotoCraft 又保存"), true, "saved in PhotoCraft meanwhile, in words")
         expect(Arguments.PhotoCraftMessages.savedMeanwhile("x was saved (in PhotoCraft?) while this ran"), true, "…which the app runs again")
