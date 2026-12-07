@@ -108,6 +108,6 @@ python3 "$P" --pcraft "/path/Portrait.pcraft" --render
 - 重复运行不会堆第二套图层：高低频、中性灰、骨相、眼神光、肤质、同一种调色、颗粒、观察组已有就跳过（`[SKIP]`），磨皮按这次的参数原地重做（换智能对象内容，蒙版保留），双曲线只补缺的那一层，AI 光影已有就跳过（要重做加 `--ai-light-redo`），只有辉光会叠加。
 - 新图层按用途放进组，顺序和 compositor-retouch 一样：🎚️ 高低频 → 🧴 皮肤 → 🌓 光影 → 😊 五官 → 💎 肤质 → 🎬 调色 → 🌟 辉光 → 胶片颗粒 → 观察组。组和图层都靠名字开头的 emoji 识别，改名时保留 emoji。
 - **检查图**：脚本在文档旁边写 `<名称>.checks/`，内容和 compositor-retouch 的一样（`overview.jpg` 等，由它计算）。**每次生成后用 Read 工具看 `overview.jpg`**，确认蒙版没盖到头发或衣服、红圈没落在五官上、预涂落在对应五官上、修后不发假，再把发现告诉用户。`--render` 的图是 PhotoCraft 自己合成的最终效果。
-- 文档较大：dr5 文档 8.5 MP 约 170 MB、24 MP 约 420 MB，新建分别约 5 秒、13 秒。24 MP 时 PhotoCraft 引擎约占 3.7 GB 内存、retouch_builder 约 4 GB；新建时两者先后运行，追加模块时同时运行。
+- 文档较大：dr5 文档 8.5 MP 约 170 MB、24 MP 约 420 MB，新建分别约 7 秒、18 秒（photocraft-cli 0.24.2；0.19.0 时约 5 秒、13 秒，多出来的是保存文档的时间）。24 MP 时 PhotoCraft 引擎约占 3.7 GB 内存、retouch_builder 约 4 GB；新建时两者先后运行，追加模块时同时运行。
 - compositor-retouch 的图形界面「Compositor 工具」（上一级的 `app/`）有 PhotoCraft 标签页，调用的就是这个脚本：用户想点按钮、批量处理时告诉他们。不要替用户启动它，也不要打开访达。
 - 修改脚本后运行 `tests/run.sh`：逐项对比 PhotoCraft 的画面和 retouch_builder 的渲染，再测追加、重复运行、`--refresh` 和出错时不改文档。说明见 [references/mapping.md](references/mapping.md)。

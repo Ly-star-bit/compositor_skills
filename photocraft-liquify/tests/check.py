@@ -542,6 +542,26 @@ def channels(pcraft):
     return [channel.get("name") for channel in (info.get("channels") or {}).get("alpha") or []]
 
 
+def person_mask(folder, pcraft, name):
+    """The 「人物」 channel of a document as a picture (white = the person), read through the engine."""
+    cli = photocraft_mcp.find_cli(print, lambda message, **_: print(message))
+    session = photocraft_mcp.Mcp(cli, folder)
+    out = os.path.join(folder, name)
+    try:
+        session.call("doc_open", {"path": pcraft})
+        session.command("layer.selectTop")
+        session.command("layer.new.layer", {})
+        session.command("select.all", {})
+        session.command("edit.fill", {"contents": "black"})
+        session.command("select.loadSelection", {"channel": L.PERSON_CHANNEL})
+        session.command("edit.fill", {"contents": "white"})
+        session.call("doc_save", {"path": out})
+        session.call("doc_close")
+    finally:
+        session.close()
+    return cv2.imread(out, cv2.IMREAD_GRAYSCALE)
+
+
 def suite_person(work, photo):
     """--person: the tone on the person only, the selection from Select Subject put right with the Selection Brush."""
     folder = os.path.join(work, "person")
@@ -567,8 +587,8 @@ def suite_person(work, photo):
        f"background {changed(result, sky):.1f} levels: a JPEG written again)")
     ok(channels(stem + ".pcraft") == [L.PERSON_CHANNEL] and "person.jpg" in text,
        f"the selection is kept as the channel 「{L.PERSON_CHANNEL}」, and person.jpg is there to read")
-    ok(changed(result, tank) > 2, f"Select Subject alone also took the rocket's orange tank ({changed(result, tank):.1f}: "
-       "the fix below is needed)")
+    # Select Subject's own mistake, said rather than checked: a better PhotoCraft may stop making it
+    print(f"  (Select Subject alone: the rocket's tank changed {changed(result, tank):.1f} levels; 2.5 when it takes it)")
     cli = photocraft_mcp.find_cli(print, lambda message, **_: print(message))
     layers = json.loads(subprocess.run([cli, "info", stem + ".pcraft"], capture_output=True, encoding="utf-8",
                                        check=True).stdout).get("layers") or []
@@ -589,6 +609,25 @@ def suite_person(work, photo):
        and changed(result, (290, 300, 310, 480)) > 2,
        "an open stroke whose ends meet is brushed in pieces: its line takes the tone, what it nearly encloses doesn't")
     ok(channels(stem + ".pcraft") == [L.PERSON_CHANNEL], "run again: still one channel of that name")
+    again = os.path.join(folder, "again.jpg")
+    run(folder, "apply", stem + ".pcraft", "--tone", tone, "--person", "subject", "--out", again)
+    ok(channels(os.path.join(folder, "again.pcraft")) == [L.PERSON_CHANNEL],
+       "a document that already has the channel, toned again: the channel is replaced, not doubled")
+    # with a plan: the selection is made on the liquified picture. The arm's outer edge (x 183 at y 1700 on this
+    # portrait) is pushed 30 px in; the person's edge there must move with it
+    plain_mask = person_mask(folder, stem + ".pcraft", "mask-plain.png")
+    edge = [[276, 1500, 30], [222, 1600, 30], [183, 1700, 30], [152, 1800, 30], [126, 1900, 30], [108, 2000, 30]]
+    plan = write_json(os.path.join(folder, "plan.json"), {"contours": [dict(name="arm out", size=300, direction=[1, 0],
+                                                                            points=edge)]})
+    run(folder, "apply", mine, "--plan", plan, "--tone", tone, "--person", fix, "--out", os.path.join(folder, "slim.jpg"))
+    slim_mask = person_mask(folder, os.path.join(folder, "slim.pcraft"), "mask-slim.png")
+
+    def left(mask):
+        return float(np.median([np.flatnonzero(mask[y] > 127).min() for y in range(1650, 1751, 10)]))
+    shift = left(slim_mask) - left(plain_mask)
+    ok(20 <= shift <= 40 and np.abs(slim_mask[:, 1200:].astype(int) - plain_mask[:, 1200:].astype(int)).mean() < 1,
+       f"with a plan, the selection follows the liquified outline: the arm's edge {shift:.0f} px in (pushed 30), the "
+       "rest as without it")
     traced = write_json(os.path.join(folder, "traced.json"), {
         "start": "none", "add": [{"points": [[900, 600], [1400, 600], [1400, 1000], [900, 1000]], "size": 20, "closed": True}]})
     run(folder, "apply", mine, "--tone", tone, "--person", traced, "--out", os.path.join(folder, "traced.jpg"))
